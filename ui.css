@@ -1,0 +1,948 @@
+/* ui.css - Collapsible Sidebar styling with custom themes */
+
+:root {
+  /* Change this variable to adjust sidebar panel width anytime */
+  --ui-width: 320px;
+  --ui-purple-bg: rgba(26, 14, 40, 0.88);
+  --ui-purple-border: rgba(168, 85, 247, 0.4);
+  --ui-blue-btn: linear-gradient(135deg, #2563eb, #1d4ed8);
+  --ui-blue-btn-hover: linear-gradient(135deg, #3b82f6, #2563eb);
+  --ui-blue-border: rgba(96, 165, 250, 0.6);
+  --ui-blue-glow: rgba(37, 99, 235, 0.5);
+}
+
+/* Sidebar Panel Container (Purple visual element) */
+#ui-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: var(--ui-width);
+  height: 100vh;
+  background: var(--ui-purple-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-left: 1px solid var(--ui-purple-border);
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.6), inset 0 0 20px rgba(168, 85, 247, 0.12);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: #f3f4f6;
+}
+
+/* Collapsed state - slides completely off to the right */
+#ui-panel.collapsed {
+  transform: translateX(100%);
+}
+
+/* Toggle Button (Blue rectangle element attached to the left edge of panel) */
+#ui-toggle-btn {
+  position: absolute;
+  left: -44px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 72px;
+  background: var(--ui-blue-btn);
+  border: 1px solid var(--ui-blue-border);
+  border-right: none;
+  border-radius: 12px 0 0 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: -6px 0 20px rgba(0, 0, 0, 0.4), 0 0 15px var(--ui-blue-glow);
+  transition: background 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  outline: none;
+  user-select: none;
+}
+
+#ui-toggle-btn:hover {
+  background: var(--ui-blue-btn-hover);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.5), 0 0 22px rgba(59, 130, 246, 0.7);
+  border-color: rgba(147, 197, 253, 0.8);
+}
+
+#ui-toggle-btn:active {
+  transform: translateY(-50%) scale(0.96);
+}
+
+/* Toggle Icon SVG */
+.ui-toggle-icon {
+  width: 24px;
+  height: 24px;
+  stroke: #ffffff;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4));
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Arrow orientation requirement:
+   - When UI is OUT (open): Arrow faces RIGHT -> (to retract)
+   - When UI is CLOSED (collapsed): Arrow faces LEFT <- (to open)
+*/
+#ui-panel:not(.collapsed) .ui-toggle-icon {
+  transform: rotate(0deg); /* Points Right */
+}
+
+#ui-panel.collapsed .ui-toggle-icon {
+  transform: rotate(180deg); /* Points Left */
+}
+
+/* UI Panel Content Area */
+#ui-content {
+  flex: 1;
+  padding: 20px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+/* Header Styling & Cylinder Mode Toggle */
+.ui-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid rgba(168, 85, 247, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Semi-transparent Cylinder / Pill Track */
+.ui-mode-toggle {
+  position: relative;
+  width: 100%;
+  height: 40px;
+  background: rgba(6, 182, 212, 0.12);
+  border: 1px solid rgba(34, 211, 238, 0.4);
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  cursor: pointer;
+  user-select: none;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.4), 0 0 14px rgba(6, 182, 212, 0.15);
+  box-sizing: border-box;
+}
+
+.ui-mode-toggle:hover {
+  border-color: rgba(34, 211, 238, 0.7);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.4), 0 0 18px rgba(6, 182, 212, 0.3);
+}
+
+/* Sliding Cyan Pill Thumb */
+.ui-mode-slider {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  height: calc(100% - 6px);
+  border-radius: 9999px;
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.85), rgba(14, 165, 233, 0.95));
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.6), 0 2px 8px rgba(0, 0, 0, 0.3);
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  z-index: 1;
+}
+
+/* Position slider when 'control' mode is active */
+.ui-mode-toggle.control .ui-mode-slider {
+  transform: translateX(100%);
+}
+
+/* Text Option Labels ("Build" and "Control") */
+.ui-mode-option {
+  flex: 1;
+  z-index: 2;
+  text-align: center;
+  font-weight: 600;
+  font-size: 0.88rem;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.55);
+  transition: color 0.25s ease, text-shadow 0.25s ease;
+  pointer-events: none;
+}
+
+.ui-mode-option.active {
+  color: #ffffff;
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
+}
+
+/* Slide track wrapper for horizontal mode transition */
+#ui-content {
+  flex: 1;
+  overflow: hidden; /* Contains the sliding panels */
+  position: relative;
+}
+
+.ui-slider-track {
+  display: flex;
+  width: 200%;
+  height: 100%;
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ui-mode-panel {
+  width: 50%;
+  height: 100%;
+  padding: 20px;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+/* Active mode panel slider positions */
+#ui-panel.mode-build .ui-slider-track {
+  transform: translateX(0%);
+}
+
+#ui-panel.mode-control .ui-slider-track {
+  transform: translateX(-50%);
+}
+
+/* ==========================================================================
+   BUILD MODE STYLES
+   ========================================================================== */
+.section-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: rgba(233, 213, 255, 0.7);
+  margin-bottom: 14px;
+}
+
+.build-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.build-square {
+  aspect-ratio: 1 / 1;
+  background: rgba(217, 70, 239, 0.85); /* Vibrant magenta/purple matching reference image */
+  border: 2px solid rgba(240, 171, 252, 0.5);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s ease, background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  outline: none;
+  padding: 0;
+}
+
+.build-square:hover {
+  transform: translateY(-2px);
+  background: rgba(232, 121, 249, 0.95);
+  border-color: rgba(255, 255, 255, 0.8);
+  box-shadow: 0 6px 16px rgba(217, 70, 239, 0.5);
+}
+
+.build-square:active {
+  transform: translateY(0) scale(0.95);
+}
+
+/* Selected square highlight */
+.build-square.selected {
+  background: rgba(6, 182, 212, 0.85) !important;
+  border-color: #67e8f9 !important;
+  box-shadow: 0 0 20px rgba(34, 211, 238, 0.8), inset 0 0 10px rgba(255, 255, 255, 0.5) !important;
+}
+
+.square-emoji {
+  font-size: 1.6rem;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4));
+  user-select: none;
+}
+
+/* ==========================================================================
+   SCULPT SECTION STYLES
+   ========================================================================== */
+.sculpt-mode-container {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(168, 85, 247, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sculpt-title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #facc15; /* Bright yellow/gold title matching reference design */
+  text-shadow: 0 0 12px rgba(250, 204, 21, 0.5);
+}
+
+.sculpt-buttons-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 4px;
+}
+
+.sculpt-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border: 2.5px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  transition: transform 0.15s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  outline: none;
+  padding: 0;
+}
+
+.sculpt-btn.raise {
+  background: linear-gradient(135deg, #22c55e, #16a34a); /* Vibrant green */
+}
+
+.sculpt-btn.lower {
+  background: linear-gradient(135deg, #ef4444, #dc2626); /* Vibrant red */
+}
+
+.sculpt-btn:hover {
+  transform: scale(1.08);
+  border-color: #ffffff;
+}
+
+.sculpt-btn:active {
+  transform: scale(0.95);
+}
+
+/* Highlighted selection outline for active Sculpt button */
+.sculpt-btn.selected {
+  border-color: #67e8f9 !important;
+  box-shadow: 0 0 22px rgba(34, 211, 238, 0.9), inset 0 0 10px rgba(255, 255, 255, 0.8) !important;
+  transform: scale(1.08);
+}
+
+.sculpt-btn-symbol {
+  font-size: 1.8rem;
+  font-weight: 900;
+  color: #ffffff;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  user-select: none;
+  line-height: 1;
+}
+
+.sculpt-sliders-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Clean Slate Action Section (Bottom of Build Mode) */
+.clean-slate-section {
+  margin-top: 22px;
+  padding-top: 18px;
+  padding-bottom: 6px;
+  border-top: 1px solid rgba(168, 85, 247, 0.25);
+}
+
+.clean-slate-btn {
+  width: 100%;
+  height: 42px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(248, 113, 113, 0.65);
+  background: linear-gradient(135deg, #dc2626, #991b1b);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4), 0 0 14px rgba(220, 38, 38, 0.25);
+  transition: transform 0.14s ease, background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  outline: none;
+  user-select: none;
+}
+
+.clean-slate-btn:hover {
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  border-color: #fca5a5;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 20px rgba(239, 68, 68, 0.45);
+  transform: translateY(-1px);
+}
+
+.clean-slate-btn:active {
+  transform: scale(0.97);
+}
+
+.clean-slate-btn.confirming {
+  background: linear-gradient(135deg, #f97316, #dc2626);
+  border-color: #fde047;
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.65), inset 0 0 8px rgba(255, 255, 255, 0.35);
+}
+
+/* ==========================================================================
+   CONTROL MODE STYLES
+   ========================================================================== */
+.control-mode-container {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.wind-section {
+  background: rgba(15, 23, 42, 0.4);
+  border: 1px solid rgba(168, 85, 247, 0.2);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+
+.wind-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.control-label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.wind-readout-badge {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #22d3ee;
+  background: rgba(6, 182, 212, 0.15);
+  border: 1px solid rgba(34, 211, 238, 0.3);
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+/* Compass Widget */
+.compass-container {
+  width: 140px;
+  height: 140px;
+  margin: 0 auto;
+  position: relative;
+  cursor: grab;
+  user-select: none;
+}
+
+.compass-container:active {
+  cursor: grabbing;
+}
+
+.compass-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.compass-axis {
+  stroke: rgba(255, 255, 255, 0.8);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.compass-arrow {
+  fill: rgba(255, 255, 255, 0.9);
+}
+
+.compass-label {
+  font-size: 13px;
+  font-weight: 800;
+  fill: #ffffff;
+  font-family: monospace, sans-serif;
+}
+
+.compass-pivot-dot {
+  fill: #000000;
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.cyan-rod-line {
+  stroke: #22d3ee;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 6px #06b6d4);
+}
+
+.cyan-rod-tip {
+  fill: #67e8f9;
+  stroke: #0891b2;
+  stroke-width: 1.5;
+}
+
+/* Slider Section */
+.sliders-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slider-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.slider-number-input {
+  width: 90px;
+  height: 26px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(168, 85, 247, 0.4);
+  border-radius: 6px;
+  color: #38bdf8;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: right;
+  padding: 0 8px;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.slider-number-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
+  background: rgba(0, 0, 0, 0.7);
+}
+
+/* Custom Range Slider Track & Thumb */
+.control-range-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+  background: #000000;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  outline: none;
+  cursor: pointer;
+  margin: 4px 0;
+}
+
+.control-range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #000000;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.8);
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.control-range-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  border-color: #38bdf8;
+}
+
+.slider-bottom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.slider-limit-text {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.8);
+}
+
+/* ==========================================================================
+   TOP-LEFT 3D VIEWPORT COMPASS & WIND GIZMO (BLENDER STYLE)
+   ========================================================================== */
+#viewport-compass-hud {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+  pointer-events: auto;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+}
+
+.viewport-compass-canvas {
+  display: block;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
+  touch-action: none;
+}
+
+.viewport-compass-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 12px rgba(6, 182, 212, 0.15);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: #e0f2fe;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.viewport-compass-wind-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22d3ee;
+  box-shadow: 0 0 8px #22d3ee;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   DEVTOOLS OVERLAYS (GRID COORDINATES, VARIABLES & SCROLLABLE OBJECT LIST)
+   ========================================================================== */
+#devtools-grid-canvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 500;
+  pointer-events: none;
+  user-select: none;
+}
+
+#devtools-left-panel {
+  position: fixed;
+  top: 202px;
+  left: 20px;
+  z-index: 950;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  pointer-events: none;
+  user-select: none;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Segoe UI', monospace;
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.55;
+  color: #9ca3af;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.85);
+}
+
+#devtools-vars-hud {
+  white-space: pre-line;
+  pointer-events: none;
+}
+
+#devtools-objects-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+}
+
+#devtools-objects-header {
+  color: #b4bcc8;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+#devtools-objects-list {
+  max-height: 164px; /* ~7–8 rows visible before scrolling */
+  width: 395px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 8px;
+  pointer-events: auto; /* Enables mouse-wheel & scrollbar drag isolated from 3D camera */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(156, 163, 175, 0.45) transparent;
+}
+
+#devtools-objects-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+#devtools-objects-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#devtools-objects-list::-webkit-scrollbar-thumb {
+  background: rgba(156, 163, 175, 0.45);
+  border-radius: 9999px;
+}
+
+#devtools-objects-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(209, 213, 219, 0.7);
+}
+
+.devtools-coord-row {
+  white-space: nowrap;
+  color: #9ca3af;
+}
+
+.devtools-coord-row:not([data-type=""]) {
+  color: #cbd5e1;
+}
+
+/* ==========================================================================
+   TOP-CENTER SIMULATION PLAYBACK HUD (PLAY / PAUSE / RESET)
+   ========================================================================== */
+#sim-playback-hud {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55), 0 0 16px rgba(168, 85, 247, 0.14);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  user-select: none;
+  pointer-events: auto;
+}
+
+.sim-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 8px;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.sim-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.sim-status-dot.paused {
+  background: #94a3b8;
+  box-shadow: 0 0 6px rgba(148, 163, 184, 0.5);
+}
+
+.sim-status-dot.waiting {
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+}
+
+.sim-status-dot.running {
+  background: #ff6a00;
+  box-shadow: 0 0 10px #ff6a00, 0 0 18px rgba(255, 106, 0, 0.7);
+}
+
+.sim-status-dot.burnout {
+  background: #facc15;
+  box-shadow: 0 0 9px rgba(250, 204, 21, 0.75);
+}
+
+.sim-status-text {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  color: #cbd5e1;
+  min-width: 62px;
+}
+
+.sim-timer-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Segoe UI', monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  min-width: 72px;
+  text-align: center;
+  padding: 4px 10px 4px 2px;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  transition: color 0.2s ease, text-shadow 0.2s ease;
+}
+
+.sim-timer-readout.waiting {
+  color: #bae6fd;
+}
+
+.sim-timer-readout.running {
+  color: #ffedd5;
+  text-shadow: 0 0 10px rgba(255, 106, 0, 0.45);
+}
+
+.sim-timer-readout.burnout {
+  color: #fef08a;
+  text-shadow: 0 0 10px rgba(250, 204, 21, 0.4);
+}
+
+.sim-hud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(30, 41, 59, 0.85);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.14s ease, background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.sim-hud-btn.play-btn {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.85), rgba(37, 99, 235, 0.9));
+  border-color: rgba(103, 232, 249, 0.65);
+  box-shadow: 0 2px 10px rgba(6, 182, 212, 0.3);
+}
+
+.sim-hud-btn.play-btn:hover {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.95), rgba(59, 130, 246, 0.95));
+  border-color: #a5f3fc;
+  box-shadow: 0 4px 14px rgba(34, 211, 238, 0.5);
+  transform: translateY(-1px);
+}
+
+.sim-hud-btn.play-btn.active {
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.92), rgba(220, 38, 38, 0.92));
+  border-color: rgba(253, 186, 116, 0.8);
+  box-shadow: 0 0 16px rgba(249, 115, 22, 0.55);
+}
+
+.sim-hud-btn.reset-btn:hover {
+  background: rgba(51, 65, 85, 0.95);
+  border-color: rgba(226, 232, 240, 0.5);
+  transform: translateY(-1px);
+}
+
+.sim-hud-btn:active {
+  transform: scale(0.96);
+}
+
+.sim-btn-icon {
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+/* Segmented Simulation Speed Multiplier Controls (1x / 1.5x / 2x) */
+.sim-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+  margin-left: 2px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.sim-hud-btn.sim-speed-btn {
+  padding: 0 10px;
+  min-width: 38px;
+  justify-content: center;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  background: rgba(30, 41, 59, 0.72);
+  color: #cbd5e1;
+}
+
+.sim-hud-btn.sim-speed-btn:hover {
+  background: rgba(51, 65, 85, 0.92);
+  border-color: rgba(103, 232, 249, 0.55);
+  color: #f8fafc;
+  transform: translateY(-1px);
+}
+
+.sim-hud-btn.sim-speed-btn.active {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.88), rgba(37, 99, 235, 0.92));
+  border-color: rgba(165, 243, 252, 0.8);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.45);
+}
+
+/* Floating HUD Audio Mute / Unmute Toggle Button */
+.hud-audio-btn {
+  position: fixed;
+  bottom: 18px;
+  left: 18px;
+  z-index: 1100;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.86);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  color: #e2e8f0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45), 0 0 12px rgba(6, 182, 212, 0.18);
+  transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease, color 0.2s ease;
+  user-select: none;
+}
+
+.hud-audio-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.hud-audio-btn:hover {
+  background: rgba(30, 41, 59, 0.95);
+  border-color: rgba(103, 232, 249, 0.8);
+  transform: translateY(-1px);
+}
+
+.hud-audio-btn.muted {
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fca5a5;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45), 0 0 12px rgba(239, 68, 68, 0.2);
+}
+
+.hud-audio-btn:active {
+  transform: scale(0.96);
+}
+
+
+
+
+

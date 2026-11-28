@@ -1,0 +1,10 @@
+{
+  "name": "wildfire-sim",
+  "version": "1.0.0",
+  "description": "Wildfire Simulation",
+  "type": "module",
+  "scripts": {
+    "start": "npx -y serve .",
+    "dev": "npx -y serve ."
+  }
+}

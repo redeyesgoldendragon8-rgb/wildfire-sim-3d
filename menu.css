@@ -1,0 +1,444 @@
+/* menu.css - Translucent Cyber-Glass Main Menu Overlay, Modals & Ember Canvas */
+
+/* Hide in-game HUD while Main Menu is open */
+body.menu-open #ui-panel,
+body.menu-open #sim-playback-hud,
+body.menu-open #audio-mute-btn,
+body.menu-open #viewport-compass-hud {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.3s ease;
+}
+
+#main-menu-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 62%, rgba(28, 10, 14, 0.45), rgba(6, 8, 16, 0.78) 72%);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  opacity: 1;
+  transition: opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: #f1f5f9;
+  overflow: hidden;
+}
+
+#main-menu-overlay.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Rising Red/Orange Ember Background Canvas */
+#menu-ember-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Central Cyber-Glass Menu Card */
+.menu-shell {
+  position: relative;
+  z-index: 2;
+  width: min(440px, 92vw);
+  padding: 34px 32px 28px;
+  border-radius: 22px;
+  background: linear-gradient(155deg, rgba(16, 14, 30, 0.84), rgba(10, 14, 26, 0.90));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.72),
+    0 0 36px rgba(249, 115, 22, 0.16),
+    inset 0 0 28px rgba(34, 211, 238, 0.08);
+  text-align: center;
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease;
+}
+
+.menu-shell.submodal-active {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.95);
+}
+
+.menu-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  font-size: 0.70rem;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: #fdba74;
+  background: rgba(249, 115, 22, 0.14);
+  border: 1px solid rgba(249, 115, 22, 0.42);
+  margin-bottom: 12px;
+}
+
+.menu-title {
+  margin: 0;
+  font-size: 2.15rem;
+  font-weight: 900;
+  letter-spacing: 0.8px;
+  background: linear-gradient(135deg, #ffffff 15%, #67e8f9 55%, #fb923c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: 0 0 28px rgba(249, 115, 22, 0.22);
+}
+
+.menu-subtitle {
+  margin: 6px 0 26px;
+  font-size: 0.86rem;
+  color: #94a3b8;
+  letter-spacing: 0.2px;
+}
+
+.menu-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.menu-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 46px;
+  border-radius: 13px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.65);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 0.94rem;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.16s ease, border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.menu-btn:hover {
+  background: rgba(51, 65, 85, 0.82);
+  border-color: rgba(34, 211, 238, 0.65);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35), 0 0 16px rgba(34, 211, 238, 0.22);
+  transform: translateY(-1px);
+}
+
+.menu-btn:active {
+  transform: scale(0.98);
+}
+
+.menu-btn.primary {
+  height: 52px;
+  font-size: 1.02rem;
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.92), rgba(220, 38, 38, 0.92));
+  border-color: rgba(253, 186, 116, 0.78);
+  box-shadow: 0 8px 26px rgba(234, 88, 12, 0.42), 0 0 18px rgba(249, 115, 22, 0.35);
+}
+
+.menu-btn.primary:hover {
+  background: linear-gradient(135deg, rgba(251, 146, 60, 0.98), rgba(239, 68, 68, 0.96));
+  border-color: #fed7aa;
+  box-shadow: 0 10px 30px rgba(249, 115, 22, 0.58), 0 0 24px rgba(251, 146, 60, 0.45);
+}
+
+.menu-footer-meta {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  color: #94a3b8;
+}
+
+.menu-footer-pill {
+  padding: 2px 9px;
+  border-radius: 9999px;
+  background: rgba(34, 211, 238, 0.12);
+  border: 1px solid rgba(34, 211, 238, 0.32);
+  color: #67e8f9;
+  font-weight: 700;
+}
+
+/* Sub-Modals (Presets, Instructions Guide, Settings) */
+.menu-modal {
+  position: absolute;
+  z-index: 3;
+  width: min(580px, 92vw);
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  background: linear-gradient(160deg, rgba(14, 16, 32, 0.94), rgba(8, 12, 24, 0.96));
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(34, 211, 238, 0.42);
+  box-shadow:
+    0 24px 72px rgba(0, 0, 0, 0.80),
+    0 0 32px rgba(34, 211, 238, 0.16);
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(12px) scale(0.97);
+  transition: opacity 0.25s ease, transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.menu-modal.open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+.menu-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 22px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.menu-modal-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #f8fafc;
+  letter-spacing: 0.3px;
+}
+
+.menu-modal-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(30, 41, 59, 0.75);
+  color: #cbd5e1;
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.menu-modal-close:hover {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(248, 113, 113, 0.75);
+  color: #ffffff;
+}
+
+.menu-modal-body {
+  padding: 20px 22px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.menu-modal-body::-webkit-scrollbar {
+  width: 7px;
+}
+.menu-modal-body::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+}
+.menu-modal-body::-webkit-scrollbar-thumb {
+  background: rgba(34, 211, 238, 0.35);
+  border-radius: 9999px;
+}
+
+/* Presets Cards */
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.preset-card {
+  text-align: left;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.55);
+  color: #f1f5f9;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.15s ease;
+}
+
+.preset-card:hover {
+  background: rgba(30, 41, 59, 0.88);
+  border-color: rgba(34, 211, 238, 0.72);
+  transform: translateY(-2px);
+}
+
+.preset-card.disabled {
+  opacity: 0.6;
+  cursor: default;
+  border-style: dashed;
+}
+
+.preset-card.disabled:hover {
+  transform: none;
+  border-color: rgba(148, 163, 184, 0.3);
+  background: rgba(30, 41, 59, 0.55);
+}
+
+.preset-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.preset-card-name {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.preset-badge {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: rgba(249, 115, 22, 0.18);
+  border: 1px solid rgba(249, 115, 22, 0.45);
+  color: #fdba74;
+}
+
+.preset-badge.cyan {
+  background: rgba(34, 211, 238, 0.15);
+  border-color: rgba(34, 211, 238, 0.45);
+  color: #67e8f9;
+}
+
+.preset-card-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.42;
+  color: #94a3b8;
+}
+
+/* Instructions Guide Sections */
+.guide-section {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(30, 41, 59, 0.48);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.guide-section h3 {
+  margin: 0 0 8px;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #67e8f9;
+  letter-spacing: 0.25px;
+}
+
+.guide-section ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  color: #cbd5e1;
+}
+
+.guide-section strong {
+  color: #f8fafc;
+}
+
+/* Settings Controls */
+.settings-group {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(30, 41, 59, 0.48);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.settings-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.settings-value-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  color: #67e8f9;
+  font-weight: 700;
+}
+
+.settings-pills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 8px;
+}
+
+.settings-pill-btn {
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.settings-pill-btn:hover {
+  border-color: rgba(34, 211, 238, 0.6);
+  color: #ffffff;
+}
+
+.settings-pill-btn.active {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.88), rgba(37, 99, 235, 0.92));
+  border-color: #a5f3fc;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.42);
+}
+
+.settings-slider {
+  width: 100%;
+  accent-color: #22d3ee;
+  cursor: pointer;
+}
+
+/* Menu Button inside Top Playback HUD Bar */
+.sim-hud-btn.menu-btn {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(249, 115, 22, 0.48);
+  color: #fed7aa;
+  margin-left: 2px;
+}
+
+.sim-hud-btn.menu-btn:hover {
+  background: rgba(249, 115, 22, 0.24);
+  border-color: rgba(251, 146, 60, 0.85);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
