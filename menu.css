@@ -17,14 +17,24 @@ body.menu-open #viewport-compass-hud {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 62%, rgba(28, 10, 14, 0.45), rgba(6, 8, 16, 0.78) 72%);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
+  background: radial-gradient(circle at 50% 52%, rgba(0, 0, 0, 0.0) 34%, rgba(6, 8, 16, 0.56) 100%);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
   opacity: 1;
-  transition: opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1),
+    background 0.32s ease,
+    backdrop-filter 0.32s ease,
+    -webkit-backdrop-filter 0.32s ease;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   color: #f1f5f9;
   overflow: hidden;
+}
+
+#main-menu-overlay.submodal-open {
+  background: radial-gradient(circle at 50% 62%, rgba(28, 10, 14, 0.45), rgba(6, 8, 16, 0.78) 72%);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
 }
 
 #main-menu-overlay.hidden {
@@ -42,29 +52,82 @@ body.menu-open #viewport-compass-hud {
   z-index: 1;
 }
 
-/* Central Cyber-Glass Menu Card */
+/* Open-Center Main Menu Frame (No Outer Box/Card — Clear 3D Grid Center) */
 .menu-shell {
-  position: relative;
+  position: absolute;
+  inset: 0;
   z-index: 2;
-  width: min(440px, 92vw);
-  padding: 34px 32px 28px;
-  border-radius: 22px;
-  background: linear-gradient(155deg, rgba(16, 14, 30, 0.84), rgba(10, 14, 26, 0.90));
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(34, 211, 238, 0.35);
-  box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.72),
-    0 0 36px rgba(249, 115, 22, 0.16),
-    inset 0 0 28px rgba(34, 211, 238, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(20px, 3.6vh, 40px) 24px clamp(22px, 4vh, 42px);
+  box-sizing: border-box;
+  pointer-events: none;
   text-align: center;
-  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease;
 }
 
-.menu-shell.submodal-active {
+.menu-top-cluster {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: min(540px, 94vw);
+  transition:
+    opacity 0.28s ease,
+    transform 0.34s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.menu-play-wrap {
+  width: min(376px, 88vw);
+}
+
+.menu-bottom-arc {
+  pointer-events: none;
+  width: min(760px, 94vw);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  transition:
+    opacity 0.28s ease,
+    transform 0.34s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.menu-arc-slot {
+  pointer-events: auto;
+  width: 216px;
+  max-width: 31vw;
+}
+
+.menu-arc-slot.side {
+  margin-bottom: 20px;
+}
+
+.menu-arc-slot.center {
+  margin-bottom: 0;
+}
+
+.menu-shell.submodal-active .menu-top-cluster {
   opacity: 0;
   pointer-events: none;
-  transform: scale(0.95);
+  transform: translateY(-16px) scale(0.96);
+}
+
+.menu-shell.submodal-active .menu-bottom-arc {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(16px) scale(0.96);
+}
+
+@media (max-width: 640px) {
+  .menu-bottom-arc {
+    gap: 10px;
+  }
+
+  .menu-arc-slot.side {
+    margin-bottom: 12px;
+  }
 }
 
 .menu-eyebrow {
@@ -96,7 +159,7 @@ body.menu-open #viewport-compass-hud {
 }
 
 .menu-subtitle {
-  margin: 6px 0 26px;
+  margin: 6px 0 18px;
   font-size: 0.86rem;
   color: #94a3b8;
   letter-spacing: 0.2px;
@@ -154,12 +217,11 @@ body.menu-open #viewport-compass-hud {
 }
 
 .menu-footer-meta {
-  margin-top: 20px;
-  padding-top: 14px;
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
-  display: flex;
+  margin-top: 12px;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
+  gap: 10px;
   font-size: 0.74rem;
   color: #94a3b8;
 }

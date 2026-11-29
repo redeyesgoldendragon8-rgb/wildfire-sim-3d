@@ -159,22 +159,32 @@ export class MainMenu {
     this.emberCtx = this.emberCanvas.getContext('2d');
     this.overlay.appendChild(this.emberCanvas);
 
-    // Main Menu Card
+    // Open-Center Main Menu Layout (Top Header + Play, Open 3D Grid Center, Bottom 3-Button Arc)
     this.shell = document.createElement('div');
     this.shell.className = 'menu-shell';
     this.shell.innerHTML = `
-      <div class="menu-eyebrow">🔥 Wildland Fire Physics Sandbox</div>
-      <h1 class="menu-title">WILDFIRE SIM</h1>
-      <p class="menu-subtitle">3D Terrain Fire Spread, Aerial Firefighting &amp; Wind Dynamics</p>
-      <div class="menu-actions">
-        <button type="button" class="menu-btn primary" data-action="play">▶ Play (Sandbox)</button>
-        <button type="button" class="menu-btn" data-action="presets">🗺️ Presets</button>
-        <button type="button" class="menu-btn" data-action="guide">📖 Instructions Guide</button>
-        <button type="button" class="menu-btn" data-action="settings">⚙️ Settings</button>
+      <div class="menu-top-cluster">
+        <div class="menu-eyebrow">🔥 Wildland Fire Physics Sandbox</div>
+        <h1 class="menu-title">WILDFIRE SIM</h1>
+        <p class="menu-subtitle">3D Terrain Fire Spread, Aerial Firefighting &amp; Wind Dynamics</p>
+        <div class="menu-play-wrap">
+          <button type="button" class="menu-btn primary" data-action="play">▶ Play (Sandbox)</button>
+        </div>
+        <div class="menu-footer-meta">
+          <span>Active Sandbox Grid</span>
+          <span class="menu-footer-pill" id="menu-grid-meta">12×12 • HIGH VFX</span>
+        </div>
       </div>
-      <div class="menu-footer-meta">
-        <span>Active Sandbox Grid</span>
-        <span class="menu-footer-pill" id="menu-grid-meta">12×12 • HIGH VFX</span>
+      <div class="menu-bottom-arc">
+        <div class="menu-arc-slot side">
+          <button type="button" class="menu-btn" data-action="guide">📖 Instructions Guide</button>
+        </div>
+        <div class="menu-arc-slot center">
+          <button type="button" class="menu-btn" data-action="presets">🗺️ Presets</button>
+        </div>
+        <div class="menu-arc-slot side">
+          <button type="button" class="menu-btn" data-action="settings">⚙️ Settings</button>
+        </div>
       </div>
     `;
     this.overlay.appendChild(this.shell);
@@ -538,6 +548,7 @@ export class MainMenu {
   openModal(name) {
     this.activeModal = name;
     this.shell.classList.add('submodal-active');
+    this.overlay.classList.add('submodal-open');
     Object.entries(this.modals).forEach(([key, el]) => {
       el.classList.toggle('open', key === name);
     });
@@ -547,6 +558,7 @@ export class MainMenu {
   closeModal() {
     this.activeModal = null;
     this.shell.classList.remove('submodal-active');
+    this.overlay.classList.remove('submodal-open');
     Object.values(this.modals).forEach((el) => el.classList.remove('open'));
   }
 
