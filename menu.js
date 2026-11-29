@@ -1,15 +1,31 @@
 /**
- * menu.js - Modular Cyber-Glass Main Menu, Settings (localStorage), Presets, Instructions & 180° Camera Showcase
+ * menu.js - Modular Cyber-Glass Main Menu, Cloud Presets Library, Publish Modal, Owner Controls & Settings
  *
  * Keeps main.js slim by encapsulating:
- * - Translucent cyber-glass Main Menu overlay with rising red/orange ember background canvas
- * - Smooth 180° sinusoidal background orbit around the plain 3D terrain grid while open
+ * - Open-center Main Menu framing the crisp 180° 3D terrain showcase + rising ember canvas
+ * - Phase 2 Live Supabase Cloud Presets Browser (All / Official / Community / My Maps + Search & Grid Filter)
+ * - Publish / Save Map Modal (from Sandbox HUD or Presets header, with Owner Official Showcase toggle)
+ * - Super Admin (Owner) Sign-In / Sign-Out & Live Moderation (Toggle Official, Delete Preset)
  * - Persistent localStorage Settings (Grid Size, Master/SFX/Wind Volume, VFX Quality, Imperial/Metric Units)
- * - Modular Presets modal powered by presets.js
  * - Scrollable Instructions Guide modal
  */
 
-import { getPresets, getCommunityPlaceholders, applyPreset } from './presets.js';
+import {
+  AUTHOR_STORAGE_KEY,
+  getBuiltInPresets,
+  serializeCurrentMap,
+  applyPresetRecord,
+  fetchCloudPresets,
+  publishCloudPreset,
+  toggleCloudPresetOfficial,
+  deleteCloudPreset
+} from './presets.js';
+import {
+  getAuthState,
+  onAuthStateChanged,
+  signInAsOwner,
+  signOutToGuest
+} from './supabaseClient.js';
 
 const SETTINGS_STORAGE_KEY = 'wildfire_sim_settings_v1';
 
@@ -37,7 +53,22 @@ export class MainMenu {
 
     this.settings = this.loadSettings();
     this.isOpen = true;
-    this.activeModal = null; // null | 'presets' | 'guide' | 'settings'
+    this.activeModal = null; // null | 'presets' | 'publish' | 'guide' | 'settings'
+    this.publishOrigin = 'presets'; // 'sandbox' | 'presets'
+
+    // Cloud Preset Browser State
+    this.cloudPresets = [];
+    this.isLoadingPresets = false;
+    this.presetsError = null;
+    this.presetTab = 'all';      // 'all' | 'official' | 'community' | 'mine'
+    this.presetGridFilter = 0;   // 0 (all) | 6 | 12 | 24 | 32
+    this.presetSearchQuery = '';
+    this.pendingDeleteConfirmId = null;
+    this.pendingDeleteTimer = null;
+
+    // Auth & Owner State
+    this.authState = getAuthState();
+    this.isOwnerPanelExpanded = false;
 
     this.emberCanvas = null;
     this.emberCtx = null;
@@ -48,6 +79,16 @@ export class MainMenu {
     this.initEmberParticles();
     this.applyAllSettings({ skipGridIfMatching: false });
     this.open({ initial: true });
+
+    // Reactively sync UI whenever anonymous guest or Owner auth resolves/changes
+    this.unsubscribeAuth = onAuthStateChanged((snapshot) => {
+      this.authState = snapshot;
+      this.syncOwnerUI();
+      this.renderPresetCards();
+    });
+
+    // Pre-fetch cloud presets silently in background
+    this.refreshCloudPresets();
   }
 
   loadSettings() {
@@ -71,7 +112,15 @@ export class MainMenu {
   saveSettings() {
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(this.settings));
-    } catch (_) { }
+    } catch (_) {}
+  }
+
+  getSavedAuthorName() {
+    try {
+      return localStorage.getItem(AUTHOR_STORAGE_KEY) || 'Anonymous Survivor';
+    } catch (_) {
+      return 'Anonymous Survivor';
+    }
   }
 
   applyGridSize(newSize, { forceReset = true } = {}) {
@@ -173,6 +222,7 @@ export class MainMenu {
         <div class="menu-footer-meta">
           <span>Active Sandbox Grid</span>
           <span class="menu-footer-pill" id="menu-grid-meta">12×12 • HIGH VFX</span>
+          <span class="owner-status-badge hidden" id="menu-top-owner-badge">👑 OWNER / SUPER ADMIN</span>
         </div>
       </div>
       <div class="menu-bottom-arc">
@@ -192,6 +242,7 @@ export class MainMenu {
     // Build Sub-Modals
     this.modals = {
       presets: this.buildPresetsModal(),
+      publish: this.buildPublishModal(),
       guide: this.buildGuideModal(),
       settings: this.buildSettingsModal()
     };
@@ -202,7 +253,7 @@ export class MainMenu {
     // Wire Main Menu buttons
     this.shell.querySelector('[data-action="play"]').addEventListener('click', () => {
       if (this.audio) this.audio.playUIClick();
-      this.closeAndPlay();
+      this.closeAndPlay({ reframeCamera: true });
     });
     this.shell.querySelector('[data-action="presets"]').addEventListener('click', () => {
       if (this.audio) this.audio.playUIClick();
@@ -217,10 +268,17 @@ export class MainMenu {
       this.openModal('settings');
     });
 
+    // Clicking dark backdrop outside an open sub-modal dismisses it cleanly
+    this.overlay.addEventListener('mousedown', (e) => {
+      if (e.target === this.overlay && this.isOpen && this.activeModal) {
+        this.handleDismissActiveModal();
+      }
+    });
+
     // ESC closes active sub-modal
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.isOpen && this.activeModal) {
-        this.closeModal();
+        this.handleDismissActiveModal();
       }
     });
 
@@ -228,72 +286,643 @@ export class MainMenu {
     this.resizeEmberCanvas();
   }
 
+  handleDismissActiveModal() {
+    if (this.activeModal === 'publish' && this.publishOrigin === 'sandbox') {
+      this.closeAndPlay({ reframeCamera: false });
+      return;
+    }
+    if (this.activeModal === 'publish' && this.publishOrigin === 'presets') {
+      this.openModal('presets');
+      return;
+    }
+    this.closeModal();
+  }
+
+  // =========================================================================
+  // 1. CLOUD PRESETS BROWSER MODAL
+  // =========================================================================
+
   buildPresetsModal() {
     const modal = document.createElement('div');
-    modal.className = 'menu-modal';
+    modal.className = 'menu-modal presets-modal';
 
     const header = document.createElement('div');
     header.className = 'menu-modal-header';
-    header.innerHTML = `<h2 class="menu-modal-title">🗺️ Presets</h2>`;
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'modal-title-group';
+    titleWrap.innerHTML = `
+      <h2 class="menu-modal-title">🗺️ Presets</h2>
+      <span class="owner-status-badge hidden" id="presets-owner-badge">👑 OWNER / SUPER ADMIN</span>
+    `;
+
+    const headerActions = document.createElement('div');
+    headerActions.className = 'preset-header-actions';
+
+    const openPublishBtn = document.createElement('button');
+    openPublishBtn.type = 'button';
+    openPublishBtn.className = 'preset-publish-trigger-btn';
+    openPublishBtn.textContent = '+ Publish Current Map';
+    openPublishBtn.addEventListener('click', () => {
+      if (this.audio) this.audio.playUIClick();
+      this.publishOrigin = 'presets';
+      this.openModal('publish');
+    });
+
+    const refreshBtn = document.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.className = 'menu-modal-icon-btn';
+    refreshBtn.title = 'Refresh cloud presets';
+    refreshBtn.textContent = '↻';
+    refreshBtn.addEventListener('click', () => {
+      if (this.audio) this.audio.playUIClick();
+      this.refreshCloudPresets();
+    });
+
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'menu-modal-close';
     closeBtn.textContent = '✕';
     closeBtn.addEventListener('click', () => this.closeModal());
+
+    headerActions.appendChild(openPublishBtn);
+    headerActions.appendChild(refreshBtn);
+    headerActions.appendChild(closeBtn);
+    header.appendChild(titleWrap);
+    header.appendChild(headerActions);
+
+    const body = document.createElement('div');
+    body.className = 'menu-modal-body';
+
+    // Filter Tabs + Search + Grid Size Filter Toolbar
+    const toolbar = document.createElement('div');
+    toolbar.className = 'preset-toolbar';
+    toolbar.innerHTML = `
+      <div class="preset-tabs-row" role="tablist">
+        <button type="button" class="preset-tab-btn active" data-tab="all">All</button>
+        <button type="button" class="preset-tab-btn" data-tab="official">★ Official</button>
+        <button type="button" class="preset-tab-btn" data-tab="community">Community</button>
+        <button type="button" class="preset-tab-btn" data-tab="mine">My Maps</button>
+      </div>
+      <div class="preset-filter-row">
+        <input
+          type="search"
+          class="cyber-input preset-search-input"
+          id="preset-search-input"
+          placeholder="🔍 Search by map title or author..."
+          autocomplete="off"
+        />
+        <div class="preset-size-pills" id="preset-size-pills">
+          <button type="button" class="preset-size-btn active" data-size="0">All</button>
+          <button type="button" class="preset-size-btn" data-size="6">6×6</button>
+          <button type="button" class="preset-size-btn" data-size="12">12×12</button>
+          <button type="button" class="preset-size-btn" data-size="24">24×24</button>
+          <button type="button" class="preset-size-btn" data-size="32">32×32</button>
+        </div>
+      </div>
+    `;
+
+    this.presetsFeedbackEl = document.createElement('div');
+    this.presetsFeedbackEl.className = 'modal-status-msg hidden';
+
+    this.presetsGridEl = document.createElement('div');
+    this.presetsGridEl.className = 'preset-grid';
+
+    body.appendChild(toolbar);
+    body.appendChild(this.presetsFeedbackEl);
+    body.appendChild(this.presetsGridEl);
+
+    modal.appendChild(header);
+    modal.appendChild(body);
+
+    // Wire Category Tabs
+    toolbar.querySelectorAll('[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.audio) this.audio.playUIClick();
+        this.presetTab = btn.dataset.tab;
+        toolbar.querySelectorAll('[data-tab]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.tab === this.presetTab);
+        });
+        this.renderPresetCards();
+      });
+    });
+
+    // Wire Search Input
+    const searchInput = toolbar.querySelector('#preset-search-input');
+    searchInput.addEventListener('input', () => {
+      this.presetSearchQuery = searchInput.value.trim().toLowerCase();
+      this.renderPresetCards();
+    });
+
+    // Wire Grid Size Filter Pills
+    toolbar.querySelectorAll('[data-size]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.audio) this.audio.playUIClick();
+        this.presetGridFilter = parseInt(btn.dataset.size, 10) || 0;
+        toolbar.querySelectorAll('[data-size]').forEach((b) => {
+          b.classList.toggle('active', parseInt(b.dataset.size, 10) === this.presetGridFilter);
+        });
+        this.renderPresetCards();
+      });
+    });
+
+    this.renderPresetCards();
+    return modal;
+  }
+
+  setPresetsFeedback(text, kind = 'info') {
+    if (!this.presetsFeedbackEl) return;
+    if (!text) {
+      this.presetsFeedbackEl.textContent = '';
+      this.presetsFeedbackEl.className = 'modal-status-msg hidden';
+      return;
+    }
+    this.presetsFeedbackEl.textContent = text;
+    this.presetsFeedbackEl.className = `modal-status-msg ${kind}`;
+  }
+
+  async refreshCloudPresets() {
+    this.isLoadingPresets = true;
+    this.renderPresetCards();
+
+    const { presets, error } = await fetchCloudPresets();
+    this.isLoadingPresets = false;
+    this.presetsError = error || null;
+    if (!error) {
+      this.cloudPresets = presets;
+      this.setPresetsFeedback('');
+    } else {
+      this.setPresetsFeedback(error, 'error');
+    }
+    this.renderPresetCards();
+  }
+
+  getFilteredPresets() {
+    const builtIns = getBuiltInPresets();
+    const currentUserId = this.authState && this.authState.currentUser ? this.authState.currentUser.id : null;
+
+    const officialCloud = this.cloudPresets.filter((p) => Boolean(p.is_official));
+    const communityCloud = this.cloudPresets.filter((p) => !p.is_official);
+
+    let combined = [];
+    if (this.presetTab === 'official') {
+      combined = [...officialCloud, ...builtIns];
+    } else if (this.presetTab === 'community') {
+      combined = [...communityCloud];
+    } else if (this.presetTab === 'mine') {
+      combined = currentUserId
+        ? this.cloudPresets.filter((p) => p.user_id === currentUserId)
+        : [];
+    } else {
+      // 'all': Official cloud showcase maps first, then 4 Built-in Plain Grids, then Community maps newest-first
+      combined = [...officialCloud, ...builtIns, ...communityCloud];
+    }
+
+    if (this.presetGridFilter > 0) {
+      combined = combined.filter((p) => Number(p.grid_size || p.gridSize) === this.presetGridFilter);
+    }
+
+    if (this.presetSearchQuery) {
+      const q = this.presetSearchQuery;
+      combined = combined.filter((p) => {
+        const title = String(p.title || p.name || '').toLowerCase();
+        const author = String(p.author_name || '').toLowerCase();
+        const desc = String(p.description || '').toLowerCase();
+        return title.includes(q) || author.includes(q) || desc.includes(q);
+      });
+    }
+
+    return combined;
+  }
+
+  formatPresetDate(iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    } catch (_) {
+      return '';
+    }
+  }
+
+  renderPresetCards() {
+    if (!this.presetsGridEl) return;
+    this.presetsGridEl.innerHTML = '';
+
+    const items = this.getFilteredPresets();
+    const isOwner = Boolean(this.authState && this.authState.isOwner);
+    const currentUserId = this.authState && this.authState.currentUser ? this.authState.currentUser.id : null;
+
+    if (this.isLoadingPresets && items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'preset-empty-state';
+      empty.textContent = 'Loading cloud presets...';
+      this.presetsGridEl.appendChild(empty);
+      return;
+    }
+
+    if (items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'preset-empty-state';
+      if (this.presetTab === 'mine') {
+        empty.textContent = 'You haven’t published any maps yet. Build a scenario and click "+ Publish Current Map"!';
+      } else if (this.presetTab === 'community') {
+        empty.textContent = 'No community maps match this filter yet. Be the first to publish one!';
+      } else {
+        empty.textContent = 'No presets match your search or grid filter.';
+      }
+      this.presetsGridEl.appendChild(empty);
+      return;
+    }
+
+    items.forEach((preset) => {
+      const card = document.createElement('div');
+      card.className = `preset-card${preset.is_official && !preset.isBuiltIn ? ' official-card' : ''}`;
+
+      // 1. Top Row: Title + Badges
+      const topRow = document.createElement('div');
+      topRow.className = 'preset-card-top';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'preset-card-name';
+      nameEl.textContent = preset.title || preset.name || 'Untitled Map';
+
+      const badgeRow = document.createElement('div');
+      badgeRow.className = 'preset-card-badges';
+
+      if (preset.is_official) {
+        const offBadge = document.createElement('span');
+        offBadge.className = 'preset-badge official';
+        offBadge.textContent = preset.isBuiltIn ? 'STARTER' : '★ OFFICIAL';
+        badgeRow.appendChild(offBadge);
+      }
+
+      const gSize = Number(preset.grid_size || preset.gridSize || 12);
+      const sizeBadge = document.createElement('span');
+      sizeBadge.className = 'preset-badge cyan';
+      sizeBadge.textContent = `${gSize}×${gSize}`;
+      badgeRow.appendChild(sizeBadge);
+
+      topRow.appendChild(nameEl);
+      topRow.appendChild(badgeRow);
+
+      // 2. Author & Object Count Meta Line
+      const metaRow = document.createElement('div');
+      metaRow.className = 'preset-card-meta';
+      const author = preset.author_name || 'Anonymous Survivor';
+      const objArr = preset.map_data && Array.isArray(preset.map_data.objects) ? preset.map_data.objects : [];
+      const hasSculpt = Boolean(preset.map_data && Array.isArray(preset.map_data.heights) && preset.map_data.heights.length > 0);
+      const dateStr = !preset.isBuiltIn ? this.formatPresetDate(preset.created_at) : '';
+
+      const metaParts = [`by ${author}`];
+      if (!preset.isBuiltIn) {
+        metaParts.push(`${objArr.length} obj${objArr.length === 1 ? '' : 's'}`);
+        if (hasSculpt) metaParts.push('hills');
+        if (dateStr) metaParts.push(dateStr);
+      } else {
+        metaParts.push('flat sandbox');
+      }
+      metaRow.textContent = metaParts.join(' • ');
+
+      // 3. Description
+      const descEl = document.createElement('p');
+      descEl.className = 'preset-card-desc';
+      descEl.textContent = preset.description || 'Custom wildland fire scenario.';
+
+      // 4. Card Footer: Load Button + Owner / Creator Moderation Actions
+      const footer = document.createElement('div');
+      footer.className = 'preset-card-footer';
+
+      const loadBtn = document.createElement('button');
+      loadBtn.type = 'button';
+      loadBtn.className = 'preset-action-btn load';
+      loadBtn.textContent = '▶ Load Map';
+      loadBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.handleLoadPreset(preset);
+      });
+      footer.appendChild(loadBtn);
+
+      const canDelete = !preset.isBuiltIn && (isOwner || Boolean(currentUserId && preset.user_id === currentUserId));
+
+      if (!preset.isBuiltIn && isOwner) {
+        const toggleOffBtn = document.createElement('button');
+        toggleOffBtn.type = 'button';
+        toggleOffBtn.className = `preset-action-btn official-toggle${preset.is_official ? ' is-official' : ''}`;
+        toggleOffBtn.title = preset.is_official ? 'Demote to Community' : 'Promote to Official Showcase';
+        toggleOffBtn.textContent = preset.is_official ? '★ Unmark Official' : '☆ Make Official';
+        toggleOffBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          if (this.audio) this.audio.playUIClick();
+          toggleOffBtn.disabled = true;
+          const { preset: updated, error } = await toggleCloudPresetOfficial(preset.id, !preset.is_official);
+          if (error) {
+            this.setPresetsFeedback(error, 'error');
+            toggleOffBtn.disabled = false;
+            return;
+          }
+          if (updated) {
+            const idx = this.cloudPresets.findIndex((p) => p.id === preset.id);
+            if (idx !== -1) this.cloudPresets[idx] = updated;
+          }
+          this.setPresetsFeedback('');
+          this.renderPresetCards();
+        });
+        footer.appendChild(toggleOffBtn);
+      }
+
+      if (canDelete) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        const isConfirming = this.pendingDeleteConfirmId === preset.id;
+        delBtn.className = `preset-action-btn delete${isConfirming ? ' confirming' : ''}`;
+        delBtn.textContent = isConfirming ? 'Confirm?' : '🗑️ Delete';
+        delBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          if (this.audio) this.audio.playUIClick();
+
+          if (this.pendingDeleteConfirmId !== preset.id) {
+            this.pendingDeleteConfirmId = preset.id;
+            if (this.pendingDeleteTimer) clearTimeout(this.pendingDeleteTimer);
+            this.pendingDeleteTimer = setTimeout(() => {
+              this.pendingDeleteConfirmId = null;
+              this.renderPresetCards();
+            }, 3200);
+            this.renderPresetCards();
+            return;
+          }
+
+          if (this.pendingDeleteTimer) {
+            clearTimeout(this.pendingDeleteTimer);
+            this.pendingDeleteTimer = null;
+          }
+          this.pendingDeleteConfirmId = null;
+          delBtn.disabled = true;
+          delBtn.textContent = '...';
+
+          const { ok, error } = await deleteCloudPreset(preset.id);
+          if (!ok) {
+            this.setPresetsFeedback(error || 'Failed to delete preset.', 'error');
+            this.renderPresetCards();
+            return;
+          }
+          this.cloudPresets = this.cloudPresets.filter((p) => p.id !== preset.id);
+          this.setPresetsFeedback('Preset deleted.', 'success');
+          this.renderPresetCards();
+        });
+        footer.appendChild(delBtn);
+      }
+
+      card.addEventListener('click', () => {
+        this.handleLoadPreset(preset);
+      });
+
+      card.appendChild(topRow);
+      card.appendChild(metaRow);
+      card.appendChild(descEl);
+      card.appendChild(footer);
+      this.presetsGridEl.appendChild(card);
+    });
+  }
+
+  handleLoadPreset(preset) {
+    if (this.audio) this.audio.playUIClick();
+    applyPresetRecord(preset, {
+      applyGridSize: (sz, opts) => this.applyGridSize(sz, opts),
+      sculpter: this.sculpter,
+      objectManager: this.objectManager,
+      fireSim: this.fireSim,
+      ui: this.ui
+    });
+    this.closeModal();
+    this.closeAndPlay({ reframeCamera: true });
+  }
+
+  // =========================================================================
+  // 2. PUBLISH / SAVE PRESET MODAL
+  // =========================================================================
+
+  buildPublishModal() {
+    const modal = document.createElement('div');
+    modal.className = 'menu-modal publish-modal';
+
+    const header = document.createElement('div');
+    header.className = 'menu-modal-header';
+    header.innerHTML = `<h2 class="menu-modal-title">☁️ Publish Preset</h2>`;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'menu-modal-close';
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', () => this.handleDismissActiveModal());
     header.appendChild(closeBtn);
 
     const body = document.createElement('div');
     body.className = 'menu-modal-body';
 
-    const plainGrid = document.createElement('div');
-    plainGrid.className = 'preset-grid';
+    const form = document.createElement('form');
+    form.className = 'publish-form';
+    form.innerHTML = `
+      <div class="publish-snapshot-pill" id="publish-snapshot-pill">12×12 Grid • 0 Placed Objects</div>
 
-    getPresets().forEach((preset) => {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'preset-card';
-      card.innerHTML = `
-        <div class="preset-card-top">
-          <span class="preset-card-name">${preset.name}</span>
-          <span class="preset-badge cyan">${preset.badge}</span>
-        </div>
-        <p class="preset-card-desc">${preset.description}</p>
-      `;
-      card.addEventListener('click', () => {
-        if (this.audio) this.audio.playUIClick();
-        applyPreset(preset.id, {
-          applyGridSize: (sz) => this.applyGridSize(sz),
-          sculpter: this.sculpter,
-          objectManager: this.objectManager,
-          fireSim: this.fireSim
-        });
-        this.closeModal();
-        this.closeAndPlay();
-      });
-      plainGrid.appendChild(card);
-    });
+      <div class="publish-form-field">
+        <label for="pub-title-input">Map Title</label>
+        <input
+          type="text"
+          id="pub-title-input"
+          class="cyber-input"
+          maxlength="80"
+          placeholder="e.g., Canyon Rim Cabin Defense"
+          required
+        />
+      </div>
 
-    const commGrid = document.createElement('div');
-    commGrid.className = 'preset-grid';
-    getCommunityPlaceholders().forEach((slot) => {
-      const card = document.createElement('div');
-      card.className = 'preset-card disabled';
-      card.innerHTML = `
-        <div class="preset-card-top">
-          <span class="preset-card-name">${slot.name}</span>
-          <span class="preset-badge">${slot.badge}</span>
-        </div>
-        <p class="preset-card-desc">${slot.description}</p>
-      `;
-      commGrid.appendChild(card);
-    });
+      <div class="publish-form-field">
+        <label for="pub-author-input">Author Name</label>
+        <input
+          type="text"
+          id="pub-author-input"
+          class="cyber-input"
+          maxlength="48"
+          placeholder="Anonymous Survivor"
+          value="Anonymous Survivor"
+        />
+      </div>
 
-    body.appendChild(plainGrid);
-    body.appendChild(commGrid);
+      <div class="publish-form-field">
+        <label for="pub-desc-input">Description</label>
+        <textarea
+          id="pub-desc-input"
+          class="cyber-textarea"
+          rows="3"
+          maxlength="280"
+          placeholder="Describe terrain features, wind hazards, or firefighting goals..."
+        ></textarea>
+      </div>
+
+      <label class="owner-official-toggle hidden" id="pub-official-row">
+        <input type="checkbox" id="pub-official-checkbox" />
+        <span>★ Official Showcase Map (Pin to Official section)</span>
+      </label>
+
+      <div class="modal-status-msg hidden" id="pub-status-msg"></div>
+
+      <div class="publish-form-actions">
+        <button type="button" class="preset-action-btn cancel" id="pub-cancel-btn">Cancel</button>
+        <button type="submit" class="menu-btn primary publish-submit-btn" id="pub-submit-btn">☁️ Publish to Cloud</button>
+      </div>
+    `;
+
+    body.appendChild(form);
     modal.appendChild(header);
     modal.appendChild(body);
+
+    this.pubSnapshotPill = form.querySelector('#publish-snapshot-pill');
+    this.pubTitleInput = form.querySelector('#pub-title-input');
+    this.pubAuthorInput = form.querySelector('#pub-author-input');
+    this.pubDescInput = form.querySelector('#pub-desc-input');
+    this.pubOfficialRow = form.querySelector('#pub-official-row');
+    this.pubOfficialCheckbox = form.querySelector('#pub-official-checkbox');
+    this.pubStatusMsg = form.querySelector('#pub-status-msg');
+    this.pubSubmitBtn = form.querySelector('#pub-submit-btn');
+
+    form.querySelector('#pub-cancel-btn').addEventListener('click', () => {
+      if (this.audio) this.audio.playUIClick();
+      this.handleDismissActiveModal();
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (this.audio) this.audio.playUIClick();
+      await this.submitPublishForm();
+    });
+
     return modal;
   }
+
+  preparePublishModal() {
+    const { gridSize, mapData } = serializeCurrentMap({
+      objectManager: this.objectManager,
+      sculpter: this.sculpter,
+      ui: this.ui
+    });
+
+    const objCount = mapData.objects.length;
+    const terrainLabel = mapData.heights ? 'Sculpted Hills' : 'Flat Terrain';
+    if (this.pubSnapshotPill) {
+      this.pubSnapshotPill.textContent = `${gridSize}×${gridSize} Grid • ${objCount} Placed Object${objCount === 1 ? '' : 's'} • ${terrainLabel}`;
+    }
+
+    if (this.pubAuthorInput && !this.pubAuthorInput.value.trim()) {
+      this.pubAuthorInput.value = this.getSavedAuthorName();
+    } else if (this.pubAuthorInput && this.pubAuthorInput.value === 'Anonymous Survivor') {
+      this.pubAuthorInput.value = this.getSavedAuthorName();
+    }
+
+    if (this.pubStatusMsg) {
+      this.pubStatusMsg.textContent = '';
+      this.pubStatusMsg.className = 'modal-status-msg hidden';
+    }
+
+    this.syncOwnerUI();
+  }
+
+  async submitPublishForm() {
+    if (!this.pubSubmitBtn) return;
+
+    const title = this.pubTitleInput ? this.pubTitleInput.value : '';
+    const authorName = this.pubAuthorInput ? this.pubAuthorInput.value : 'Anonymous Survivor';
+    const description = this.pubDescInput ? this.pubDescInput.value : '';
+    const isOfficial = Boolean(
+      this.authState &&
+      this.authState.isOwner &&
+      this.pubOfficialCheckbox &&
+      this.pubOfficialCheckbox.checked
+    );
+
+    const { gridSize, mapData } = serializeCurrentMap({
+      objectManager: this.objectManager,
+      sculpter: this.sculpter,
+      ui: this.ui
+    });
+
+    this.pubSubmitBtn.disabled = true;
+    this.pubSubmitBtn.textContent = 'Publishing...';
+    if (this.pubStatusMsg) {
+      this.pubStatusMsg.textContent = '';
+      this.pubStatusMsg.className = 'modal-status-msg hidden';
+    }
+
+    const { preset, error } = await publishCloudPreset({
+      title,
+      description,
+      authorName,
+      isOfficial,
+      gridSize,
+      mapData
+    });
+
+    this.pubSubmitBtn.disabled = false;
+    this.pubSubmitBtn.textContent = '☁️ Publish to Cloud';
+
+    if (error || !preset) {
+      if (this.pubStatusMsg) {
+        this.pubStatusMsg.textContent = error || 'Failed to publish preset.';
+        this.pubStatusMsg.className = 'modal-status-msg error';
+      }
+      return;
+    }
+
+    // Prepend new preset locally & reset title/description
+    this.cloudPresets = [preset, ...this.cloudPresets.filter((p) => p.id !== preset.id)];
+    if (this.pubTitleInput) this.pubTitleInput.value = '';
+    if (this.pubDescInput) this.pubDescInput.value = '';
+    if (this.pubOfficialCheckbox) this.pubOfficialCheckbox.checked = false;
+
+    if (this.publishOrigin === 'sandbox') {
+      if (this.pubStatusMsg) {
+        this.pubStatusMsg.textContent = `Published "${preset.title}" to the Cloud Preset Library!`;
+        this.pubStatusMsg.className = 'modal-status-msg success';
+      }
+      setTimeout(() => {
+        if (this.activeModal === 'publish') {
+          this.closeAndPlay({ reframeCamera: false });
+        }
+      }, 900);
+    } else {
+      this.presetTab = preset.is_official ? 'official' : 'all';
+      const m = this.modals && this.modals.presets;
+      if (m) {
+        m.querySelectorAll('[data-tab]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.tab === this.presetTab);
+        });
+      }
+      this.setPresetsFeedback(`Published "${preset.title}"!`, 'success');
+      this.openModal('presets');
+    }
+  }
+
+  /**
+   * Called directly from the top-center Sandbox HUD "☁️ Publish" button
+   */
+  openPublishFromSandbox() {
+    this.publishOrigin = 'sandbox';
+    this.isOpen = true;
+    document.body.classList.add('menu-open');
+    this.overlay.classList.remove('hidden');
+    if (this.fireSim) {
+      this.fireSim.setRunning(false, 'manual');
+    }
+    if (this.controls) {
+      this.controls.enabled = false;
+    }
+    this.openModal('publish');
+  }
+
+  // =========================================================================
+  // 3. INSTRUCTIONS GUIDE MODAL
+  // =========================================================================
 
   buildGuideModal() {
     const modal = document.createElement('div');
@@ -321,9 +950,10 @@ export class MainMenu {
         </ul>
       </div>
       <div class="guide-section">
-        <h3>🏗️ Build Mode vs. Control Mode</h3>
+        <h3>🏗️ Build Mode, Cloud Presets &amp; Control Mode</h3>
         <ul>
           <li><strong>Build Mode:</strong> Place trees, brush, logs, slash piles, log piles, wildflowers, rock walls, boulders, ponds, houses, cabins, propane tanks, campfires, and helipads. Press <strong>R</strong> to rotate before placing; right-click any cell to delete.</li>
+          <li><strong>Cloud Presets:</strong> Click <strong>☁️ Publish</strong> in the top HUD bar to share your terrain &amp; layout to the Cloud Preset Library, or browse Official &amp; Community maps in <strong>🗺️ Presets</strong>.</li>
           <li><strong>Control Mode:</strong> Drag the 360° cyan compass needle to aim <strong>Wind Direction</strong> and adjust <strong>Temperature</strong>, <strong>Humidity</strong>, <strong>Wind Speed</strong>, and <strong>Fuel Moisture Content</strong> live.</li>
           <li><strong>Playback Bar:</strong> Toggle <strong>Play / Pause</strong> (complete freeze-frame on pause), switch speed between <strong>1x / 1.5x / 2x</strong>, or hit <strong>Reset</strong> to restore unburned objects.</li>
         </ul>
@@ -350,6 +980,10 @@ export class MainMenu {
     modal.appendChild(body);
     return modal;
   }
+
+  // =========================================================================
+  // 4. SETTINGS & SUPER ADMIN (OWNER) ACCESS MODAL
+  // =========================================================================
 
   buildSettingsModal() {
     const modal = document.createElement('div');
@@ -436,10 +1070,50 @@ export class MainMenu {
       </div>
     `;
 
+    // 5. Discrete Collapsible Super Admin / Owner Access Section
+    const ownerGroup = document.createElement('div');
+    ownerGroup.className = 'settings-group owner-access-section';
+    ownerGroup.innerHTML = `
+      <div class="owner-access-header">
+        <div class="owner-access-title-wrap">
+          <span class="owner-access-label">🔐 Owner Access</span>
+          <span class="owner-status-badge hidden" id="settings-owner-badge">👑 OWNER / SUPER ADMIN</span>
+        </div>
+        <button type="button" class="owner-access-toggle-btn" id="owner-expand-btn">Sign In ▾</button>
+      </div>
+
+      <div class="owner-signed-in-view hidden" id="owner-signed-in-view">
+        <div class="owner-account-meta" id="owner-account-email">Authenticated Owner</div>
+        <button type="button" class="preset-action-btn delete" id="owner-signout-btn">Sign Out to Guest</button>
+      </div>
+
+      <form class="owner-login-form hidden" id="owner-login-form">
+        <input
+          type="email"
+          id="owner-email-input"
+          class="cyber-input"
+          placeholder="Owner Email"
+          autocomplete="username"
+        />
+        <input
+          type="password"
+          id="owner-password-input"
+          class="cyber-input"
+          placeholder="Password"
+          autocomplete="current-password"
+        />
+        <div class="modal-status-msg hidden" id="owner-auth-msg"></div>
+        <button type="submit" class="preset-publish-trigger-btn owner-signin-submit" id="owner-signin-btn">
+          Authenticate Owner
+        </button>
+      </form>
+    `;
+
     body.appendChild(gridGroup);
     body.appendChild(volGroup);
     body.appendChild(vfxGroup);
     body.appendChild(unitsGroup);
+    body.appendChild(ownerGroup);
     modal.appendChild(header);
     modal.appendChild(body);
 
@@ -502,7 +1176,113 @@ export class MainMenu {
       });
     });
 
+    // Bind Owner Access Controls
+    this.ownerExpandBtn = ownerGroup.querySelector('#owner-expand-btn');
+    this.ownerSignedInView = ownerGroup.querySelector('#owner-signed-in-view');
+    this.ownerAccountEmailEl = ownerGroup.querySelector('#owner-account-email');
+    this.ownerSignoutBtn = ownerGroup.querySelector('#owner-signout-btn');
+    this.ownerLoginForm = ownerGroup.querySelector('#owner-login-form');
+    this.ownerEmailInput = ownerGroup.querySelector('#owner-email-input');
+    this.ownerPasswordInput = ownerGroup.querySelector('#owner-password-input');
+    this.ownerAuthMsg = ownerGroup.querySelector('#owner-auth-msg');
+    this.ownerSigninBtn = ownerGroup.querySelector('#owner-signin-btn');
+
+    this.ownerExpandBtn.addEventListener('click', () => {
+      if (this.audio) this.audio.playUIClick();
+      this.isOwnerPanelExpanded = !this.isOwnerPanelExpanded;
+      this.syncOwnerUI();
+    });
+
+    this.ownerLoginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (this.audio) this.audio.playUIClick();
+
+      this.ownerSigninBtn.disabled = true;
+      this.ownerSigninBtn.textContent = 'Signing in...';
+      this.ownerAuthMsg.className = 'modal-status-msg hidden';
+
+      const res = await signInAsOwner(
+        this.ownerEmailInput.value,
+        this.ownerPasswordInput.value
+      );
+
+      this.ownerSigninBtn.disabled = false;
+      this.ownerSigninBtn.textContent = 'Authenticate Owner';
+
+      if (!res.ok) {
+        this.ownerAuthMsg.textContent = res.error || 'Owner login failed.';
+        this.ownerAuthMsg.className = 'modal-status-msg error';
+        return;
+      }
+
+      this.ownerPasswordInput.value = '';
+      if (!res.isOwner) {
+        this.ownerAuthMsg.textContent = 'Signed in, though this account does not have role="owner" in public.user_roles.';
+        this.ownerAuthMsg.className = 'modal-status-msg info';
+      } else {
+        this.ownerAuthMsg.textContent = '';
+        this.ownerAuthMsg.className = 'modal-status-msg hidden';
+        this.isOwnerPanelExpanded = false;
+      }
+      this.syncOwnerUI();
+      this.refreshCloudPresets();
+    });
+
+    this.ownerSignoutBtn.addEventListener('click', async () => {
+      if (this.audio) this.audio.playUIClick();
+      this.ownerSignoutBtn.disabled = true;
+      this.ownerSignoutBtn.textContent = 'Signing out...';
+      await signOutToGuest();
+      this.ownerSignoutBtn.disabled = false;
+      this.ownerSignoutBtn.textContent = 'Sign Out to Guest';
+      this.isOwnerPanelExpanded = false;
+      this.syncOwnerUI();
+      this.renderPresetCards();
+    });
+
     return modal;
+  }
+
+  syncOwnerUI() {
+    const isOwner = Boolean(this.authState && this.authState.isOwner);
+    const hasEmailAccount = Boolean(
+      this.authState &&
+      this.authState.currentUser &&
+      !this.authState.isAnonymous &&
+      this.authState.email
+    );
+
+    const topBadge = this.shell && this.shell.querySelector('#menu-top-owner-badge');
+    const presetsBadge = this.modals && this.modals.presets && this.modals.presets.querySelector('#presets-owner-badge');
+    const settingsBadge = this.modals && this.modals.settings && this.modals.settings.querySelector('#settings-owner-badge');
+
+    [topBadge, presetsBadge, settingsBadge].forEach((el) => {
+      if (el) el.classList.toggle('hidden', !isOwner);
+    });
+
+    if (this.pubOfficialRow) {
+      this.pubOfficialRow.classList.toggle('hidden', !isOwner);
+      if (!isOwner && this.pubOfficialCheckbox) {
+        this.pubOfficialCheckbox.checked = false;
+      }
+    }
+
+    if (this.ownerSignedInView && this.ownerLoginForm && this.ownerExpandBtn) {
+      if (hasEmailAccount || isOwner) {
+        this.ownerExpandBtn.classList.add('hidden');
+        this.ownerLoginForm.classList.add('hidden');
+        this.ownerSignedInView.classList.remove('hidden');
+        const emailLabel = (this.authState && this.authState.email) || 'Authenticated Account';
+        this.ownerAccountEmailEl.textContent = isOwner
+          ? `Signed in as ${emailLabel} (Super Admin)`
+          : `Signed in as ${emailLabel} (Standard Role)`;
+      } else {
+        this.ownerSignedInView.classList.add('hidden');
+        this.ownerExpandBtn.classList.remove('hidden');
+        this.ownerExpandBtn.textContent = this.isOwnerPanelExpanded ? 'Hide ▴' : 'Sign In ▾';
+        this.ownerLoginForm.classList.toggle('hidden', !this.isOwnerPanelExpanded);
+      }
+    }
   }
 
   syncSettingsUI() {
@@ -536,6 +1316,8 @@ export class MainMenu {
     m.querySelectorAll('[data-units]').forEach((b) => {
       b.classList.toggle('active', b.dataset.units === this.settings.units);
     });
+
+    this.syncOwnerUI();
   }
 
   updateFooterMeta() {
@@ -552,7 +1334,13 @@ export class MainMenu {
     Object.entries(this.modals).forEach(([key, el]) => {
       el.classList.toggle('open', key === name);
     });
-    if (name === 'settings') this.syncSettingsUI();
+    if (name === 'settings') {
+      this.syncSettingsUI();
+    } else if (name === 'presets') {
+      this.refreshCloudPresets();
+    } else if (name === 'publish') {
+      this.preparePublishModal();
+    }
   }
 
   closeModal() {
@@ -564,6 +1352,7 @@ export class MainMenu {
 
   open({ initial = false } = {}) {
     this.isOpen = true;
+    this.publishOrigin = 'presets';
     this.closeModal();
     document.body.classList.add('menu-open');
     this.overlay.classList.remove('hidden');
@@ -576,7 +1365,7 @@ export class MainMenu {
     }
   }
 
-  closeAndPlay() {
+  closeAndPlay({ reframeCamera = true } = {}) {
     this.isOpen = false;
     this.closeModal();
     this.overlay.classList.add('hidden');
@@ -587,11 +1376,13 @@ export class MainMenu {
       this.audio.ensureContexts();
     }
 
-    // Frame camera cleanly for the selected grid size and hand control to OrbitControls
+    // Frame camera cleanly for the selected grid size (or keep current camera if returning from HUD Publish)
     if (this.camera && this.controls) {
-      const dist = Math.max(8, this.settings.gridSize * 1.0);
-      this.camera.position.set(dist, dist * 0.95, dist);
-      this.controls.target.set(0, 0, 0);
+      if (reframeCamera) {
+        const dist = Math.max(8, this.settings.gridSize * 1.0);
+        this.camera.position.set(dist, dist * 0.95, dist);
+        this.controls.target.set(0, 0, 0);
+      }
       this.controls.enabled = true;
       this.controls.update();
     }
@@ -658,12 +1449,17 @@ export class MainMenu {
 
   /**
    * Per-frame update called from main render loop:
-   * Orbits camera smoothly in a 180° arc around the plain terrain grid while Menu is open.
+   * Orbits camera smoothly in a 180° arc around the plain terrain grid while Menu is open
+   * (except when Publish modal is opened directly over an active Sandbox session).
    */
   update(dt) {
     if (!this.isOpen) return;
 
     this.stepEmbers(dt);
+
+    if (this.activeModal === 'publish' && this.publishOrigin === 'sandbox') {
+      return;
+    }
 
     if (this.camera) {
       this.showcaseAnglePhase += dt * 0.18;

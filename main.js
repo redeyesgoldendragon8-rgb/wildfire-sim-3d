@@ -10,6 +10,10 @@ import { initFireSim } from './fireSim.js';
 import { initHistory } from './history.js';
 import { initAudio } from './audio.js';
 import { initMainMenu } from './menu.js';
+import { initSupabaseAuth } from './supabaseClient.js';
+
+// ---------- Silent Cloud Identity & Role Check ----------
+initSupabaseAuth();
 
 // ---------- Modular Audio System ----------
 export const audio = initAudio();
@@ -170,6 +174,7 @@ export const mainMenu = initMainMenu({
   historyManager
 });
 fireSim.setOnOpenMenu(() => mainMenu.open());
+fireSim.setOnOpenPublish(() => mainMenu.openPublishFromSandbox());
 
 // ---------- Resize ----------
 window.addEventListener('resize', () => {

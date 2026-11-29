@@ -249,6 +249,19 @@ export class FireSimulation {
       this.speedButtons.push(btn);
     });
 
+    // Publish Preset button (pauses simulation & opens Cloud Publish modal)
+    this.publishBtn = document.createElement('button');
+    this.publishBtn.type = 'button';
+    this.publishBtn.className = 'sim-hud-btn publish-btn';
+    this.publishBtn.innerHTML = '<span class="sim-btn-icon">☁️</span><span class="sim-btn-label">Publish</span>';
+    this.publishBtn.title = 'Save and publish current map to the Cloud Preset Library';
+    this.publishBtn.addEventListener('click', () => {
+      this.setRunning(false, 'manual');
+      if (typeof this.onOpenPublish === 'function') {
+        this.onOpenPublish();
+      }
+    });
+
     // Menu button (pauses simulation & opens Main Menu overlay)
     this.menuBtn = document.createElement('button');
     this.menuBtn.type = 'button';
@@ -267,6 +280,7 @@ export class FireSimulation {
     this.hudEl.appendChild(this.playPauseBtn);
     this.hudEl.appendChild(this.resetBtn);
     this.hudEl.appendChild(speedGroup);
+    this.hudEl.appendChild(this.publishBtn);
     this.hudEl.appendChild(this.menuBtn);
     document.body.appendChild(this.hudEl);
 
@@ -292,6 +306,10 @@ export class FireSimulation {
 
   setOnOpenMenu(callback) {
     this.onOpenMenu = callback;
+  }
+
+  setOnOpenPublish(callback) {
+    this.onOpenPublish = callback;
   }
 
   /**

@@ -185,6 +185,7 @@ export class ControlMode {
     // Click & Drag event listeners for rotating cyan rod
     let isDragging = false;
     const rodGroup = compassSvg.querySelector('#cyan-rod-group');
+    this.rodGroup = rodGroup;
 
     const handlePointerMove = (e) => {
       if (!isDragging) return;
@@ -361,6 +362,65 @@ export class ControlMode {
         values: { ...this.values }
       });
     }
+  }
+
+  /**
+   * Capture current environmental settings for saving into a cloud preset's map_data
+   */
+  getEnvironmentSnapshot() {
+    return {
+      windAngle: this.windAngle,
+      temperature: this.values.temperature,
+      humidity: this.values.humidity,
+      windSpeed: this.values.windSpeed,
+      fuelMoisture: this.values.fuelMoisture
+    };
+  }
+
+  /**
+   * Restore environmental settings from a loaded preset's map_data and sync UI controls
+   */
+  applyEnvironmentSnapshot(env) {
+    if (!env || typeof env !== 'object') return;
+
+    if (typeof env.windAngle === 'number' && Number.isFinite(env.windAngle)) {
+      let deg = Math.round(env.windAngle) % 360;
+      if (deg < 0) deg += 360;
+      this.windAngle = deg;
+      if (this.rodGroup) {
+        const svgRotation = (90 - deg + 360) % 360;
+        this.rodGroup.setAttribute('transform', `rotate(${svgRotation}, 80, 80)`);
+      }
+      this.updateWindReadoutText();
+    }
+
+    const bounds = {
+      temperature: [750, 1472],
+      humidity: [0, 100],
+      windSpeed: [2, 50],
+      fuelMoisture: [2, 35]
+    };
+
+    Object.keys(bounds).forEach((key) => {
+      if (typeof env[key] !== 'number' || !Number.isFinite(env[key])) return;
+      const [minV, maxV] = bounds[key];
+      const clamped = Math.min(maxV, Math.max(minV, env[key]));
+      this.values[key] = clamped;
+
+      const ctrl = this.sliderControls[key];
+      if (ctrl) {
+        ctrl.slider.value = clamped;
+        let disp = clamped;
+        if (key === 'temperature' && this.unitSystem === 'metric') {
+          disp = Math.round((clamped - 32) * (5 / 9));
+        } else if (key === 'windSpeed' && this.unitSystem === 'imperial') {
+          disp = Math.max(1, Math.round(clamped * 0.621371));
+        }
+        ctrl.numInput.value = `${disp}${ctrl.unit}`;
+      }
+    });
+
+    this.emitChange();
   }
 
   getElement() {
