@@ -42,6 +42,16 @@ body.menu-open #viewport-compass-hud {
   pointer-events: none;
 }
 
+/* Smooth 3D Showcase Crossfade Veil (sits beneath embers & floating UI) */
+#menu-showcase-veil {
+  position: absolute;
+  inset: 0;
+  background: #04060c;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
 /* Rising Red/Orange Ember Background Canvas */
 #menu-ember-canvas {
   position: absolute;
@@ -1013,4 +1023,123 @@ body.menu-open #viewport-compass-hud {
   .preset-tabs-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* =========================================================================
+   Exclusive Royal Golden Super Admin (Owner) Menu Theme (body.owner-theme)
+   Palette: #FFD700, #FDB931, #D4AF37, #FFF2A6
+   ========================================================================= */
+
+body.owner-theme #main-menu-overlay {
+  background: radial-gradient(circle at 50% 52%, rgba(0, 0, 0, 0.0) 34%, rgba(18, 13, 4, 0.60) 100%);
+}
+
+body.owner-theme #main-menu-overlay.submodal-open {
+  background: radial-gradient(circle at 50% 62%, rgba(36, 26, 8, 0.48), rgba(10, 8, 4, 0.80) 74%);
+}
+
+body.owner-theme .menu-eyebrow {
+  color: #FFF2A6;
+  background: linear-gradient(135deg, rgba(255, 215, 0, 0.18), rgba(212, 175, 55, 0.22));
+  border-color: rgba(255, 215, 0, 0.65);
+  box-shadow: 0 0 16px rgba(255, 215, 0, 0.22);
+}
+
+body.owner-theme .menu-title {
+  background: linear-gradient(135deg, #FFF2A6 10%, #FFD700 42%, #FDB931 72%, #D4AF37 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 0 24px rgba(255, 215, 0, 0.36));
+}
+
+body.owner-theme .menu-subtitle {
+  font-size: 0.96rem;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  background: linear-gradient(135deg, #FFF2A6 0%, #FFD700 35%, #FDB931 68%, #D4AF37 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 14px rgba(253, 185, 49, 0.48));
+}
+
+body.owner-theme .menu-btn {
+  background: linear-gradient(145deg, rgba(36, 28, 11, 0.78), rgba(20, 16, 8, 0.86));
+  border-color: rgba(212, 175, 55, 0.52);
+  color: #FFF2A6;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42), inset 0 0 14px rgba(255, 215, 0, 0.08);
+}
+
+body.owner-theme .menu-btn:hover {
+  background: linear-gradient(145deg, rgba(58, 44, 14, 0.90), rgba(34, 26, 10, 0.94));
+  border-color: #FFD700;
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.50), 0 0 20px rgba(255, 215, 0, 0.36);
+}
+
+body.owner-theme .menu-btn.primary {
+  background: linear-gradient(135deg, #FFF2A6 0%, #FFD700 32%, #FDB931 68%, #D4AF37 100%);
+  border-color: #FFF2A6;
+  color: #1c1203;
+  text-shadow: 0 1px 0 rgba(255, 248, 200, 0.45);
+  box-shadow: 0 8px 28px rgba(212, 175, 55, 0.50), 0 0 22px rgba(255, 215, 0, 0.40);
+}
+
+body.owner-theme .menu-btn.primary:hover {
+  background: linear-gradient(135deg, #ffffff 0%, #FFF2A6 28%, #FFD700 65%, #FDB931 100%);
+  border-color: #ffffff;
+  color: #140c01;
+  box-shadow: 0 10px 34px rgba(255, 215, 0, 0.65), 0 0 28px rgba(253, 185, 49, 0.55);
+}
+
+body.owner-theme .menu-footer-pill {
+  background: rgba(255, 215, 0, 0.14);
+  border-color: rgba(255, 215, 0, 0.52);
+  color: #FFF2A6;
+}
+
+body.owner-theme .menu-modal {
+  border-color: rgba(212, 175, 55, 0.55);
+  box-shadow:
+    0 24px 72px rgba(0, 0, 0, 0.82),
+    0 0 34px rgba(255, 215, 0, 0.18);
+}
+
+body.owner-theme .preset-tab-btn.active,
+body.owner-theme .settings-pill-btn.active {
+  background: linear-gradient(135deg, #FFD700 0%, #FDB931 58%, #D4AF37 100%);
+  border-color: #FFF2A6;
+  color: #1c1203;
+  box-shadow: 0 0 14px rgba(255, 215, 0, 0.42);
+}
+
+body.owner-theme .preset-size-btn.active {
+  background: rgba(255, 215, 0, 0.20);
+  border-color: rgba(255, 215, 0, 0.78);
+  color: #FFF2A6;
+}
+
+body.owner-theme .preset-publish-trigger-btn,
+body.owner-theme .preset-action-btn.load {
+  background: linear-gradient(135deg, rgba(255, 215, 0, 0.24), rgba(212, 175, 55, 0.34));
+  border-color: rgba(255, 215, 0, 0.62);
+  color: #FFF2A6;
+}
+
+body.owner-theme .preset-publish-trigger-btn:hover,
+body.owner-theme .preset-action-btn.load:hover {
+  background: linear-gradient(135deg, rgba(255, 215, 0, 0.48), rgba(212, 175, 55, 0.58));
+  border-color: #FFF2A6;
+  color: #ffffff;
+}
+
+body.owner-theme .settings-value-tag,
+body.owner-theme .guide-section h3 {
+  color: #FFD700;
+}
+
+body.owner-theme .settings-slider {
+  accent-color: #FFD700;
 }

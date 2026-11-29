@@ -176,6 +176,15 @@ export const mainMenu = initMainMenu({
 fireSim.setOnOpenMenu(() => mainMenu.open());
 fireSim.setOnOpenPublish(() => mainMenu.openPublishFromSandbox());
 
+// Clear any stale auto-saved menu draft when player explicitly wipes the map via Clean Slate
+if (ui && ui.buildMode) {
+  const origCleanSlate = ui.buildMode.onCleanSlate;
+  ui.buildMode.onCleanSlate = () => {
+    mainMenu.clearSavedDraftStorage();
+    if (typeof origCleanSlate === 'function') origCleanSlate();
+  };
+}
+
 // ---------- Resize ----------
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;

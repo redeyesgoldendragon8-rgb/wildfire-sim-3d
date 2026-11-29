@@ -1,13 +1,12 @@
 /**
- * menu.js - Modular Cyber-Glass Main Menu, Cloud Presets Library, Publish Modal, Owner Controls & Settings
+ * menu.js - Modular Cyber-Glass Main Menu, 360° Cloud Showcase, Idle Auto-Save, Owner Theme & Settings
  *
  * Keeps main.js slim by encapsulating:
- * - Open-center Main Menu framing the crisp 180° 3D terrain showcase + rising ember canvas
- * - Phase 2 Live Supabase Cloud Presets Browser (All / Official / Community / My Maps + Search & Grid Filter)
- * - Publish / Save Map Modal (from Sandbox HUD or Presets header, with Owner Official Showcase toggle)
- * - Super Admin (Owner) Sign-In / Sign-Out & Live Moderation (Toggle Official, Delete Preset)
- * - Persistent localStorage Settings (Grid Size, Master/SFX/Wind Volume, VFX Quality, Imperial/Metric Units)
- * - Scrollable Instructions Guide modal
+ * - Open-center Main Menu framing a continuous 360° 3D showcase orbit + rising ember canvas
+ * - 60-second active project idle timer -> localStorage draft auto-save + smooth shuffled cloud showcase rotation
+ * - Non-repeating Fisher-Yates cloud preset rotation queue (Official + Community only; built-in grids excluded)
+ * - Exclusive Golden Super Admin (Owner) theme (body.owner-theme, golden subtitle flex & golden ember sparks)
+ * - Phase 2 Live Supabase Cloud Presets Browser, Publish Modal & Owner Moderation
  */
 
 import {
@@ -28,6 +27,16 @@ import {
 } from './supabaseClient.js';
 
 const SETTINGS_STORAGE_KEY = 'wildfire_sim_settings_v1';
+export const AUTOSAVE_DRAFT_STORAGE_KEY = 'wildfire_sim_autosave_draft_v1';
+
+const DEFAULT_SUBTITLE_TEXT = '3D Terrain Fire Spread, Aerial Firefighting & Wind Dynamics';
+const OWNER_SUBTITLE_TEXT = '👑 ⭐ Hello there, master ⭐ 👑';
+
+const IDLE_AUTOSAVE_SECONDS = 60.0;        // 60s idle on Main Menu with active project -> auto-save & start showcase
+const EMPTY_SHOWCASE_DELAY_SECONDS = 1.2;  // Brief settle on empty grid before starting cloud showcase
+const SHOWCASE_PRESET_DURATION = 14.0;     // Seconds each cloud preset orbits before crossfading to next
+const SHOWCASE_FADE_OUT_DURATION = 0.42;   // Seconds to fade veil over 3D canvas before swapping preset
+const SHOWCASE_FADE_IN_DURATION = 0.52;    // Seconds to fade veil back to clear after swapping preset
 
 const DEFAULT_SETTINGS = {
   gridSize: 12,
@@ -66,6 +75,20 @@ export class MainMenu {
     this.pendingDeleteConfirmId = null;
     this.pendingDeleteTimer = null;
 
+    // 360° Showcase Rotation, Shuffled Cloud Queue & 60s Idle Draft Auto-Save State
+    this.showcaseAnglePhase = 0;
+    this.showcaseGridSize = this.settings.gridSize;
+    this.showcaseRadiusCurrent = Math.max(9.5, this.settings.gridSize * 1.18);
+    this.showcaseHeightCurrent = Math.max(6.2, this.settings.gridSize * 0.68);
+    this.menuIdleElapsed = 0;
+    this.hasActiveProjectOnMenuOpen = false;
+    this.isShowcaseCycling = false;
+    this.showcaseHoldElapsed = 0;
+    this.showcaseQueue = [];
+    this.lastShowcasedPresetId = null;
+    this.savedSandboxSnapshot = null; // { gridSize, mapData, hasWork }
+    this.showcaseTransition = null;   // { phase: 'fade_out'|'fade_in', elapsed, nextPreset }
+
     // Auth & Owner State
     this.authState = getAuthState();
     this.isOwnerPanelExpanded = false;
@@ -73,14 +96,17 @@ export class MainMenu {
     this.emberCanvas = null;
     this.emberCtx = null;
     this.embers = [];
-    this.showcaseAnglePhase = 0;
 
     this.initDOM();
     this.initEmberParticles();
     this.applyAllSettings({ skipGridIfMatching: false });
+
+    // Recover any prior 60s auto-saved sandbox draft from localStorage on launch
+    this.tryRecoverDraftOnStartup();
+
     this.open({ initial: true });
 
-    // Reactively sync UI whenever anonymous guest or Owner auth resolves/changes
+    // Reactively sync UI & Owner theme whenever anonymous guest or Owner auth resolves/changes
     this.unsubscribeAuth = onAuthStateChanged((snapshot) => {
       this.authState = snapshot;
       this.syncOwnerUI();
@@ -123,11 +149,388 @@ export class MainMenu {
     }
   }
 
+  // =========================================================================
+  // SANDBOX DRAFT AUTO-SAVE & NON-REPEATING 360° CLOUD SHOWCASE ENGINE
+  // =========================================================================
+
+  /**
+   * True if the player currently has at least 1 placed object or sculpted terrain vertex on the grid
+   */
+  hasActiveSandboxProject() {
+    if (this.isShowcaseCycling && this.savedSandboxSnapshot) {
+      return Boolean(this.savedSandboxSnapshot.hasWork);
+    }
+
+    if (this.objectManager && typeof this.objectManager.captureAllObjects === 'function') {
+      const objs = this.objectManager.captureAllObjects();
+      if (objs.length > 0) return true;
+    }
+
+    if (this.sculpter && typeof this.sculpter.captureHeights === 'function') {
+      const heights = this.sculpter.captureHeights();
+      for (let i = 0; i < heights.length; i++) {
+        if (Math.abs(heights[i]) > 1e-4) return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Capture the player's own sandbox map (or return the already-preserved snapshot if showcase is currently cycling)
+   */
+  captureUserSandboxMap() {
+    if (this.isShowcaseCycling && this.savedSandboxSnapshot) {
+      return {
+        gridSize: this.savedSandboxSnapshot.gridSize,
+        mapData: this.savedSandboxSnapshot.mapData,
+        hasWork: Boolean(this.savedSandboxSnapshot.hasWork)
+      };
+    }
+
+    const { gridSize, mapData } = serializeCurrentMap({
+      objectManager: this.objectManager,
+      sculpter: this.sculpter,
+      ui: this.ui
+    });
+    const hasWork = Boolean(
+      (Array.isArray(mapData.objects) && mapData.objects.length > 0) ||
+      (Array.isArray(mapData.heights) && mapData.heights.length > 0)
+    );
+
+    return { gridSize, mapData, hasWork };
+  }
+
+  /**
+   * Save active project state into memory + localStorage draft recovery
+   */
+  saveSandboxDraftToLocal() {
+    const snap = this.captureUserSandboxMap();
+    this.savedSandboxSnapshot = snap;
+
+    if (snap.hasWork) {
+      try {
+        localStorage.setItem(
+          AUTOSAVE_DRAFT_STORAGE_KEY,
+          JSON.stringify({
+            savedAt: Date.now(),
+            gridSize: snap.gridSize,
+            mapData: snap.mapData
+          })
+        );
+      } catch (_) {}
+    }
+    return snap;
+  }
+
+  clearSavedDraftStorage() {
+    try {
+      localStorage.removeItem(AUTOSAVE_DRAFT_STORAGE_KEY);
+    } catch (_) {}
+  }
+
+  /**
+   * Recover an auto-saved localStorage draft on startup if the player previously idled out and closed the tab
+   */
+  tryRecoverDraftOnStartup() {
+    try {
+      const raw = localStorage.getItem(AUTOSAVE_DRAFT_STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.mapData || typeof parsed.mapData !== 'object') return false;
+
+      const gridSize = [6, 12, 24, 32].includes(Number(parsed.gridSize)) ? Number(parsed.gridSize) : 12;
+      this.settings.gridSize = gridSize;
+      this.saveSettings();
+
+      applyPresetRecord(
+        { grid_size: gridSize, map_data: parsed.mapData },
+        {
+          applyGridSize: (sz, opts) => this.applyGridSize(sz, opts),
+          sculpter: this.sculpter,
+          objectManager: this.objectManager,
+          fireSim: this.fireSim,
+          ui: this.ui
+        }
+      );
+
+      this.savedSandboxSnapshot = {
+        gridSize,
+        mapData: parsed.mapData,
+        hasWork: true
+      };
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * Strictly return real Supabase cloud presets ONLY (Official + Community; NEVER the 4 built-in blank starter grids)
+   */
+  getEligibleShowcaseCloudPresets() {
+    if (!Array.isArray(this.cloudPresets) || this.cloudPresets.length === 0) {
+      return [];
+    }
+    return this.cloudPresets.filter(
+      (p) => p && !p.isBuiltIn && p.id && !String(p.id).startsWith('plain_') && p.map_data
+    );
+  }
+
+  /**
+   * Build a Fisher-Yates shuffled queue of all eligible cloud presets with zero repeats until a full cycle completes
+   */
+  refillShowcaseShuffleQueue() {
+    const eligible = this.getEligibleShowcaseCloudPresets();
+    if (eligible.length === 0) {
+      this.showcaseQueue = [];
+      return;
+    }
+
+    const shuffled = [...eligible];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = shuffled[i];
+      shuffled[i] = shuffled[j];
+      shuffled[j] = tmp;
+    }
+
+    // Prevent back-to-back repeat across cycle boundaries when 2+ cloud presets exist
+    if (shuffled.length > 1 && this.lastShowcasedPresetId && shuffled[0].id === this.lastShowcasedPresetId) {
+      const swapIdx = 1 + Math.floor(Math.random() * (shuffled.length - 1));
+      const tmp = shuffled[0];
+      shuffled[0] = shuffled[swapIdx];
+      shuffled[swapIdx] = tmp;
+    }
+
+    this.showcaseQueue = shuffled;
+  }
+
+  /**
+   * Pull the next non-repeating cloud preset from the shuffled queue (reshuffling only once every preset was shown)
+   */
+  dequeueNextShowcasePreset() {
+    const eligible = this.getEligibleShowcaseCloudPresets();
+    if (eligible.length === 0) return null;
+
+    const validIds = new Set(eligible.map((p) => p.id));
+    this.showcaseQueue = this.showcaseQueue.filter((p) => p && validIds.has(p.id));
+
+    if (this.showcaseQueue.length === 0) {
+      this.refillShowcaseShuffleQueue();
+    }
+    if (this.showcaseQueue.length === 0) return null;
+
+    const next = this.showcaseQueue.shift();
+    // Always use freshest record in case Official badge/metadata updated
+    const fresh = eligible.find((p) => p.id === next.id) || next;
+    this.lastShowcasedPresetId = fresh.id;
+    return fresh;
+  }
+
+  /**
+   * Resize & render a showcase preset onto the 3D scene WITHOUT altering user settings, UI sliders, or history
+   */
+  applyShowcasePresetToScene(preset) {
+    if (!preset) return;
+    const mapData = preset.map_data && typeof preset.map_data === 'object' ? preset.map_data : {};
+    const rawSize = Number(preset.grid_size || preset.gridSize || mapData.gridSize || 12);
+    const size = [6, 12, 24, 32].includes(rawSize) ? rawSize : 12;
+
+    this.showcaseGridSize = size;
+
+    if (this.audio && typeof this.audio.stopAll === 'function') {
+      this.audio.stopAll();
+    }
+    if (this.fireVFX && typeof this.fireVFX.clearAllEffects === 'function') {
+      this.fireVFX.clearAllEffects();
+    }
+    if (this.objectManager && typeof this.objectManager.clearAllObjectsDirect === 'function') {
+      this.objectManager.clearAllObjectsDirect();
+    }
+    if (this.sculpter && typeof this.sculpter.setGridSize === 'function') {
+      this.sculpter.setGridSize(size);
+    }
+    if (this.objectManager && typeof this.objectManager.resizeGrid === 'function') {
+      this.objectManager.resizeGrid(size);
+    }
+    if (this.fireSim && typeof this.fireSim.resizeGrid === 'function') {
+      this.fireSim.resizeGrid(size);
+    }
+    if (this.devTools && typeof this.devTools.resizeGrid === 'function') {
+      this.devTools.resizeGrid(size);
+    }
+
+    if (Array.isArray(mapData.heights) && mapData.heights.length > 0 && this.sculpter && typeof this.sculpter.applyHeights === 'function') {
+      this.sculpter.applyHeights(Float32Array.from(mapData.heights));
+    }
+
+    const objects = Array.isArray(mapData.objects) ? mapData.objects : [];
+    if (objects.length > 0 && this.objectManager && typeof this.objectManager.spawnObjectFromSpec === 'function') {
+      for (let i = 0; i < objects.length; i++) {
+        this.objectManager.spawnObjectFromSpec(objects[i]);
+      }
+      if (typeof this.objectManager.updatePlacedObjectsPositionAndOrientation === 'function') {
+        this.objectManager.updatePlacedObjectsPositionAndOrientation();
+      }
+    }
+
+    if (this.fireSim && typeof this.fireSim.reset === 'function') {
+      const env = this.fireSim.readEnvironment();
+      this.fireSim.syncGridWithObjects(env);
+      this.fireSim.reset();
+    }
+  }
+
+  /**
+   * Restore the player's own sandbox state when leaving showcase mode back into Play (Sandbox)
+   */
+  restoreUserSandboxFromShowcase() {
+    this.showcaseTransition = null;
+    if (this.showcaseVeilEl) {
+      this.showcaseVeilEl.style.opacity = '0';
+    }
+
+    if (!this.isShowcaseCycling) {
+      this.showcaseGridSize = this.settings.gridSize;
+      return;
+    }
+
+    this.isShowcaseCycling = false;
+    const snap = this.savedSandboxSnapshot;
+    this.savedSandboxSnapshot = null;
+
+    if (snap && snap.mapData) {
+      applyPresetRecord(
+        { grid_size: snap.gridSize || this.settings.gridSize, map_data: snap.mapData },
+        {
+          applyGridSize: (sz, opts) => this.applyGridSize(sz, opts),
+          sculpter: this.sculpter,
+          objectManager: this.objectManager,
+          fireSim: this.fireSim,
+          ui: this.ui
+        }
+      );
+    } else {
+      this.applyGridSize(this.settings.gridSize, { forceReset: true });
+    }
+
+    // Active project is now live in the Sandbox again; clear temporary draft until next 60s menu idle
+    this.clearSavedDraftStorage();
+    this.showcaseGridSize = this.settings.gridSize;
+  }
+
+  /**
+   * Begin smooth crossfade to the next non-repeating cloud preset in the showcase queue
+   */
+  beginNextShowcaseTransition(autoSaveFirst = false) {
+    const nextPreset = this.dequeueNextShowcasePreset();
+    if (!nextPreset) return false;
+
+    if (autoSaveFirst && !this.isShowcaseCycling) {
+      this.saveSandboxDraftToLocal();
+    }
+
+    this.isShowcaseCycling = true;
+    this.showcaseHoldElapsed = 0;
+    this.showcaseTransition = {
+      phase: 'fade_out',
+      elapsed: 0,
+      nextPreset
+    };
+    return true;
+  }
+
+  /**
+   * Step the 60s idle auto-save timer, shuffled cloud preset showcase queue, and smooth crossfade veil
+   */
+  stepShowcaseState(dt) {
+    // Advance active crossfade transition if one is running
+    if (this.showcaseTransition) {
+      const tr = this.showcaseTransition;
+      tr.elapsed += dt;
+
+      if (tr.phase === 'fade_out') {
+        const t = Math.min(1, tr.elapsed / SHOWCASE_FADE_OUT_DURATION);
+        const eased = t * t * (3 - 2 * t);
+        if (this.showcaseVeilEl) {
+          this.showcaseVeilEl.style.opacity = String((eased * 0.9).toFixed(3));
+        }
+        if (t >= 1) {
+          this.applyShowcasePresetToScene(tr.nextPreset);
+          tr.phase = 'fade_in';
+          tr.elapsed = 0;
+        }
+      } else {
+        const t = Math.min(1, tr.elapsed / SHOWCASE_FADE_IN_DURATION);
+        const eased = 1 - (1 - t) * (1 - t);
+        if (this.showcaseVeilEl) {
+          this.showcaseVeilEl.style.opacity = String(((1 - eased) * 0.9).toFixed(3));
+        }
+        if (t >= 1) {
+          if (this.showcaseVeilEl) this.showcaseVeilEl.style.opacity = '0';
+          this.showcaseTransition = null;
+        }
+      }
+      return;
+    }
+
+    const eligibleCount = this.getEligibleShowcaseCloudPresets().length;
+    if (eligibleCount === 0) return;
+
+    // Do not swap background scene while user is filling out the Publish modal
+    if (this.activeModal === 'publish') return;
+
+    if (!this.isShowcaseCycling) {
+      this.menuIdleElapsed += dt;
+      const waitThreshold = this.hasActiveProjectOnMenuOpen
+        ? IDLE_AUTOSAVE_SECONDS
+        : EMPTY_SHOWCASE_DELAY_SECONDS;
+
+      if (this.menuIdleElapsed >= waitThreshold) {
+        this.beginNextShowcaseTransition(true);
+      }
+    } else {
+      this.showcaseHoldElapsed += dt;
+      // Cycle smoothly whenever 2+ cloud presets exist (if only 1 exists, keep orbiting that 1 cloud preset without redundant fade)
+      if (this.showcaseHoldElapsed >= SHOWCASE_PRESET_DURATION) {
+        this.showcaseHoldElapsed = 0;
+        if (eligibleCount > 1) {
+          this.beginNextShowcaseTransition(false);
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // CORE GRID & SETTINGS SYNC
+  // =========================================================================
+
   applyGridSize(newSize, { forceReset = true } = {}) {
     const size = [6, 12, 24, 32].includes(Number(newSize)) ? Number(newSize) : 12;
-    const alreadyMatching = Boolean(this.objectManager && this.objectManager.GRID_DIVISIONS === size);
+    let exitedShowcase = false;
+
+    // If user manually picks a grid size in Settings while showcase was cycling, exit showcase first
+    if (!forceReset && this.isShowcaseCycling) {
+      if (this.settings.gridSize === size) {
+        this.updateFooterMeta();
+        this.syncSettingsUI();
+        return;
+      }
+      exitedShowcase = true;
+      this.isShowcaseCycling = false;
+      this.showcaseTransition = null;
+      if (this.showcaseVeilEl) this.showcaseVeilEl.style.opacity = '0';
+      this.savedSandboxSnapshot = null;
+      this.clearSavedDraftStorage();
+      this.hasActiveProjectOnMenuOpen = false;
+      this.menuIdleElapsed = 0;
+    }
+
+    const alreadyMatching = !exitedShowcase && Boolean(this.objectManager && this.objectManager.GRID_DIVISIONS === size);
 
     this.settings.gridSize = size;
+    this.showcaseGridSize = size;
     this.saveSettings();
 
     if (!forceReset && alreadyMatching) {
@@ -202,7 +605,12 @@ export class MainMenu {
     this.overlay = document.createElement('div');
     this.overlay.id = 'main-menu-overlay';
 
-    // Rising Red/Orange Ember Canvas
+    // Smooth 3D Scene Crossfade Veil (sits beneath embers & menu UI so UI stays crisp during preset swaps)
+    this.showcaseVeilEl = document.createElement('div');
+    this.showcaseVeilEl.id = 'menu-showcase-veil';
+    this.overlay.appendChild(this.showcaseVeilEl);
+
+    // Rising Red/Orange (or Golden Owner) Ember Canvas
     this.emberCanvas = document.createElement('canvas');
     this.emberCanvas.id = 'menu-ember-canvas';
     this.emberCtx = this.emberCanvas.getContext('2d');
@@ -215,7 +623,7 @@ export class MainMenu {
       <div class="menu-top-cluster">
         <div class="menu-eyebrow">🔥 Wildland Fire Physics Sandbox</div>
         <h1 class="menu-title">WILDFIRE SIM</h1>
-        <p class="menu-subtitle">3D Terrain Fire Spread, Aerial Firefighting &amp; Wind Dynamics</p>
+        <p class="menu-subtitle" id="menu-subtitle-el">3D Terrain Fire Spread, Aerial Firefighting &amp; Wind Dynamics</p>
         <div class="menu-play-wrap">
           <button type="button" class="menu-btn primary" data-action="play">▶ Play (Sandbox)</button>
         </div>
@@ -237,6 +645,7 @@ export class MainMenu {
         </div>
       </div>
     `;
+    this.subtitleEl = this.shell.querySelector('#menu-subtitle-el');
     this.overlay.appendChild(this.shell);
 
     // Build Sub-Modals
@@ -250,9 +659,19 @@ export class MainMenu {
 
     document.body.appendChild(this.overlay);
 
+    // Reset 60s idle timer when user actively interacts with menu buttons/modals before showcase starts
+    const bumpIdleActivity = () => {
+      if (this.isOpen && !this.isShowcaseCycling) {
+        this.menuIdleElapsed = 0;
+      }
+    };
+    this.overlay.addEventListener('pointerdown', bumpIdleActivity, { passive: true });
+    this.overlay.addEventListener('keydown', bumpIdleActivity, { passive: true });
+
     // Wire Main Menu buttons
     this.shell.querySelector('[data-action="play"]').addEventListener('click', () => {
       if (this.audio) this.audio.playUIClick();
+      this.restoreUserSandboxFromShowcase();
       this.closeAndPlay({ reframeCamera: true });
     });
     this.shell.querySelector('[data-action="presets"]').addEventListener('click', () => {
@@ -668,6 +1087,7 @@ export class MainMenu {
             return;
           }
           this.cloudPresets = this.cloudPresets.filter((p) => p.id !== preset.id);
+          this.showcaseQueue = this.showcaseQueue.filter((p) => p && p.id !== preset.id);
           this.setPresetsFeedback('Preset deleted.', 'success');
           this.renderPresetCards();
         });
@@ -688,6 +1108,12 @@ export class MainMenu {
 
   handleLoadPreset(preset) {
     if (this.audio) this.audio.playUIClick();
+    this.isShowcaseCycling = false;
+    this.showcaseTransition = null;
+    if (this.showcaseVeilEl) this.showcaseVeilEl.style.opacity = '0';
+    this.savedSandboxSnapshot = null;
+    this.clearSavedDraftStorage();
+
     applyPresetRecord(preset, {
       applyGridSize: (sz, opts) => this.applyGridSize(sz, opts),
       sculpter: this.sculpter,
@@ -802,11 +1228,7 @@ export class MainMenu {
   }
 
   preparePublishModal() {
-    const { gridSize, mapData } = serializeCurrentMap({
-      objectManager: this.objectManager,
-      sculpter: this.sculpter,
-      ui: this.ui
-    });
+    const { gridSize, mapData } = this.captureUserSandboxMap();
 
     const objCount = mapData.objects.length;
     const terrainLabel = mapData.heights ? 'Sculpted Hills' : 'Flat Terrain';
@@ -841,11 +1263,7 @@ export class MainMenu {
       this.pubOfficialCheckbox.checked
     );
 
-    const { gridSize, mapData } = serializeCurrentMap({
-      objectManager: this.objectManager,
-      sculpter: this.sculpter,
-      ui: this.ui
-    });
+    const { gridSize, mapData } = this.captureUserSandboxMap();
 
     this.pubSubmitBtn.disabled = true;
     this.pubSubmitBtn.textContent = 'Publishing...';
@@ -1252,6 +1670,12 @@ export class MainMenu {
       this.authState.email
     );
 
+    // Toggle exclusive royal-gold Owner theme & subtitle flex strictly when role === 'owner'
+    document.body.classList.toggle('owner-theme', isOwner);
+    if (this.subtitleEl) {
+      this.subtitleEl.textContent = isOwner ? OWNER_SUBTITLE_TEXT : DEFAULT_SUBTITLE_TEXT;
+    }
+
     const topBadge = this.shell && this.shell.querySelector('#menu-top-owner-badge');
     const presetsBadge = this.modals && this.modals.presets && this.modals.presets.querySelector('#presets-owner-badge');
     const settingsBadge = this.modals && this.modals.settings && this.modals.settings.querySelector('#settings-owner-badge');
@@ -1363,10 +1787,24 @@ export class MainMenu {
     if (this.controls) {
       this.controls.enabled = false;
     }
+
+    // Arm 60-second idle auto-save timer if the player has an active sandbox map in progress
+    this.menuIdleElapsed = 0;
+    this.showcaseHoldElapsed = 0;
+    if (!this.isShowcaseCycling) {
+      this.hasActiveProjectOnMenuOpen = this.hasActiveSandboxProject();
+      this.showcaseGridSize = this.settings.gridSize;
+      this.showcaseRadiusCurrent = Math.max(9.5, this.showcaseGridSize * 1.18);
+      this.showcaseHeightCurrent = Math.max(6.2, this.showcaseGridSize * 0.68);
+    }
   }
 
   closeAndPlay({ reframeCamera = true } = {}) {
     this.isOpen = false;
+    this.showcaseTransition = null;
+    if (this.showcaseVeilEl) {
+      this.showcaseVeilEl.style.opacity = '0';
+    }
     this.closeModal();
     this.overlay.classList.add('hidden');
     document.body.classList.remove('menu-open');
@@ -1388,10 +1826,10 @@ export class MainMenu {
     }
   }
 
-  // ---- Subtle Rising Red/Orange Ember Background Canvas ----
+  // ---- Rising Background Ember / Golden Spark Canvas ----
   initEmberParticles() {
     this.embers = [];
-    for (let i = 0; i < 48; i++) {
+    for (let i = 0; i < 52; i++) {
       this.embers.push({
         x: Math.random(),
         y: Math.random(),
@@ -1417,6 +1855,8 @@ export class MainMenu {
     const ctx = this.emberCtx;
     ctx.clearRect(0, 0, w, h);
 
+    const isOwner = Boolean(this.authState && this.authState.isOwner);
+
     for (let i = 0; i < this.embers.length; i++) {
       const e = this.embers[i];
       e.y -= e.vy * dt;
@@ -1436,9 +1876,18 @@ export class MainMenu {
       const a = e.alpha * flicker * Math.min(1, e.y * 2.2);
 
       const grad = ctx.createRadialGradient(px, py, 0, px, py, e.r * 3.2);
-      grad.addColorStop(0, `rgba(255, 195, 110, ${a})`);
-      grad.addColorStop(0.45, `rgba(249, 65, 22, ${a * 0.72})`);
-      grad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      if (isOwner) {
+        // Exclusive shimmering golden sparks (#FFE87C / #FFD700 / #FFA500) for Super Admin Owner
+        grad.addColorStop(0, `rgba(255, 232, 124, ${Math.min(1, a * 1.15)})`);
+        grad.addColorStop(0.38, `rgba(255, 215, 0, ${a * 0.85})`);
+        grad.addColorStop(0.72, `rgba(255, 165, 0, ${a * 0.45})`);
+        grad.addColorStop(1, 'rgba(212, 175, 55, 0)');
+      } else {
+        // Standard red/orange fire embers for regular visitors & non-owner users
+        grad.addColorStop(0, `rgba(255, 195, 110, ${a})`);
+        grad.addColorStop(0.45, `rgba(249, 65, 22, ${a * 0.72})`);
+        grad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      }
 
       ctx.fillStyle = grad;
       ctx.beginPath();
@@ -1449,8 +1898,8 @@ export class MainMenu {
 
   /**
    * Per-frame update called from main render loop:
-   * Orbits camera smoothly in a 180° arc around the plain terrain grid while Menu is open
-   * (except when Publish modal is opened directly over an active Sandbox session).
+   * - Continuously orbits camera 360° around the active project or shuffled cloud showcase
+   * - Runs the 60s idle auto-save timer and smooth preset crossfades
    */
   update(dt) {
     if (!this.isOpen) return;
@@ -1461,17 +1910,25 @@ export class MainMenu {
       return;
     }
 
+    this.stepShowcaseState(dt);
+
     if (this.camera) {
-      this.showcaseAnglePhase += dt * 0.18;
-      // Smooth 180° sinusoidal sweep (-90° to +90°) around the grid
-      const angle = Math.sin(this.showcaseAnglePhase) * (Math.PI * 0.5);
-      const radius = Math.max(9.5, this.settings.gridSize * 1.18);
-      const height = Math.max(6.2, this.settings.gridSize * 0.68);
+      // Smooth continuous 360° orbit around the showcase grid
+      this.showcaseAnglePhase = (this.showcaseAnglePhase + dt * 0.22) % (Math.PI * 2);
+      const angle = this.showcaseAnglePhase;
+
+      const activeGrid = this.isShowcaseCycling ? this.showcaseGridSize : this.settings.gridSize;
+      const targetRadius = Math.max(9.5, activeGrid * 1.18);
+      const targetHeight = Math.max(6.2, activeGrid * 0.68);
+      const camLerp = 1 - Math.exp(-3.2 * dt);
+
+      this.showcaseRadiusCurrent += (targetRadius - this.showcaseRadiusCurrent) * camLerp;
+      this.showcaseHeightCurrent += (targetHeight - this.showcaseHeightCurrent) * camLerp;
 
       this.camera.position.set(
-        Math.sin(angle) * radius,
-        height,
-        Math.cos(angle) * radius
+        Math.sin(angle) * this.showcaseRadiusCurrent,
+        this.showcaseHeightCurrent,
+        Math.cos(angle) * this.showcaseRadiusCurrent
       );
       this.camera.lookAt(0, 0, 0);
     }
