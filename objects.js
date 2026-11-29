@@ -4,11 +4,11 @@
  * Features:
  * - Unified Active Tool State (mutually exclusive with Sculpt Mode)
  * - Dynamic Terrain Hugging: Placed objects update Y elevation as terrain is sculpted
- * - Surface Normal Slope Alignment: Bushes & Logs tilt flat on hills; Trees stay vertical (UP)
+ * - Surface Normal Slope Alignment: Surface-hugging items tilt flat on hills; Upright structures & trees stay vertical (UP)
  * - Targeted Randomization: Trees get Y height scaling (0.75x - 1.35x); Bushes & Logs get 360° Y rotation
  * - Red Hover Cursor on occupied cells (grid[x][z].hasObject === true)
  * - Right-Click Deletion of objects without cancelling active build tool
- * - Shift-Key Stamp Brush Mode with OrbitControls lock
+ * - Dynamic Grid Size Support (6x6, 12x12, 24x24, 32x32)
  */
 
 import * as THREE from 'three';
@@ -45,18 +45,19 @@ export class ObjectManager {
     this.historyManager = options.historyManager || null;
     this.audio = options.audio || null;
 
-    // Grid Dimensions: 12x12 grid centered at (0,0), cell size 1 unit
+    // Grid Dimensions: centered at (0,0), cell size 1 unit (dynamically resized for 6x6, 12x12, 24x24, 32x32)
     this.GRID_DIVISIONS = 12;
     this.CELL_SIZE = 1;
-    this.HALF_GRID = this.GRID_DIVISIONS / 2; // 6
+    this.HALF_GRID = this.GRID_DIVISIONS / 2;
 
-    // 12x12 Grid Data Array
-    this.grid = Array(12).fill(null).map(() =>
-      Array(12).fill(null).map(() => ({ hasObject: false, mesh: null, type: null }))
+    // 2D Grid Data Array
+    this.grid = Array(this.GRID_DIVISIONS).fill(null).map(() =>
+      Array(this.GRID_DIVISIONS).fill(null).map(() => ({ hasObject: false, mesh: null, type: null }))
     );
 
     // Active Build State
-    this.activeToolId = null; // 'tree', 'brush', 'log'
+    this.activeToolId = null;
+    this.placementRotationY = 0;
     this.isShiftPressed = false;
     this.isMouseDown = false;
     this.isRightMouseDown = false;
@@ -68,6 +69,30 @@ export class ObjectManager {
     this.rawLoadedModels = {};
     this.helipadDeckHeight = 0.22;
     this.gltfLoader = new GLTFLoader();
+    this.fallbackModels = new Set(['tree', 'brush', 'log']);
+    this.loadedRealModels = new Set();
+    this.loadingPromises = new Map();
+    this.modelPaths = {
+      tree: './Models/tree.glb',
+      brush: './Models/brush.glb',
+      log: './Models/log.glb',
+      rockwall: './Models/rockwall.glb',
+      wildflower: './Models/wildflower.glb',
+      boulder: './Models/boulder.glb',
+      tallgrass: './Models/tallgrass.glb',
+      helipad: './Models/helipad.glb',
+      helicopter: './Models/helicopter.glb',
+      house1: './Models/house1.glb',
+      house2: './Models/house2.glb',
+      house3: './Models/house3.glb',
+      cabin: './Models/cabin.glb',
+      pond: './Models/pond.glb',
+      propane: './Models/propane.glb',
+      explodedGasoline: './Models/exploded gasoline.glb',
+      campfire: './Models/campfire.glb',
+      slashpile: './Models/slashpile.glb',
+      logpile: './Models/logpile.glb'
+    };
 
     // Raycaster & Mouse Tracking
     this.raycaster = new THREE.Raycaster();
@@ -154,173 +179,269 @@ export class ObjectManager {
   }
 
   /**
-   * Load all GLTF models from ./Models/ bypassing HTTP cache, with auto-centering, ground alignment, and DoubleSide materials
+   * Process a parsed GLTF scene: auto-center, ground-align, configure DoubleSide materials,
+   * register template, and auto-upgrade any fallback placeholders already placed on the grid.
+   */
+  processLoadedGLTF(key, gltf) {
+    const model = gltf.scene;
+    model.updateMatrixWorld(true);
+
+    // Compute bounding box for auto-centering and ground alignment
+    const box = new THREE.Box3().setFromObject(model);
+    const center = box.getCenter(new THREE.Vector3());
+
+    let anchorX = center.x;
+    let anchorZ = center.z;
+
+    // For helicopter.glb, center horizontally on the landing skids midpoint (excluding long tail boom skew)
+    if (key === 'helicopter') {
+      let skidMinX = Infinity;
+      let skidMaxX = -Infinity;
+      let skidMinZ = Infinity;
+      let skidMaxZ = -Infinity;
+      const vTmp = new THREE.Vector3();
+      const skidCeilingY = box.min.y + 0.05;
+
+      model.traverse((child) => {
+        if (child.isMesh && child.geometry && child.geometry.attributes.position) {
+          const posAttr = child.geometry.attributes.position;
+          for (let i = 0; i < posAttr.count; i++) {
+            vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(child.matrixWorld);
+            if (vTmp.y <= skidCeilingY) {
+              if (vTmp.x < skidMinX) skidMinX = vTmp.x;
+              if (vTmp.x > skidMaxX) skidMaxX = vTmp.x;
+              if (vTmp.z < skidMinZ) skidMinZ = vTmp.z;
+              if (vTmp.z > skidMaxZ) skidMaxZ = vTmp.z;
+            }
+          }
+        }
+      });
+
+      if (Number.isFinite(skidMinX) && Number.isFinite(skidMaxX)) {
+        anchorX = (skidMinX + skidMaxX) * 0.5;
+        anchorZ = (skidMinZ + skidMaxZ) * 0.5;
+      }
+    }
+
+    // Center X and Z at anchor (0, 0), align minimum Y to ground base (Y=0)
+    model.position.x -= anchorX;
+    model.position.z -= anchorZ;
+    model.position.y -= box.min.y;
+
+    // Wrap in a parent group so position offset is preserved when cloning
+    const wrapperGroup = new THREE.Group();
+    wrapperGroup.add(model);
+
+    wrapperGroup.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        mats.forEach((mat) => {
+          if (mat) {
+            mat.side = THREE.DoubleSide;
+            mat.needsUpdate = true;
+          }
+        });
+      }
+    });
+
+    this.loadedRealModels.add(key);
+
+    // Handle special cases: House variants (with hillside stone foundation plinth) & Composite Helipad
+    if (key === 'house1' || key === 'house2' || key === 'house3') {
+      const subChild = model.children && model.children[0];
+      const houseScale = subChild && subChild.scale ? subChild.scale.x : 0.375;
+      const plinthSpan = Math.max(0.5, houseScale * 2.0 - 0.014);
+
+      const plinthGeo = new THREE.BoxGeometry(plinthSpan, 1.0, plinthSpan);
+      plinthGeo.translate(0, -0.5, 0); // Top flush at Y=0, extends downward to Y=-1 * scale.y
+      const plinthMat = new THREE.MeshStandardMaterial({
+        color: 0x3b3f46,
+        roughness: 0.9,
+        metalness: 0.05,
+        side: THREE.DoubleSide
+      });
+      const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
+      plinthMesh.name = 'HouseFoundationSkirt';
+      plinthMesh.castShadow = true;
+      plinthMesh.receiveShadow = true;
+      plinthMesh.visible = false;
+      wrapperGroup.add(plinthMesh);
+
+      if (key === 'house1') this.houseVariants[0] = wrapperGroup;
+      if (key === 'house2') this.houseVariants[1] = wrapperGroup;
+      if (key === 'house3') this.houseVariants[2] = wrapperGroup;
+
+      if (!this.modelTemplates['house']) {
+        this.modelTemplates['house'] = wrapperGroup;
+      }
+      if (this.activeToolId === 'house') {
+        this.updateGhostMesh();
+      }
+    } else if (key === 'helipad' || key === 'helicopter') {
+      this.rawLoadedModels[key] = wrapperGroup;
+      if (!this.rawLoadedAnimations) this.rawLoadedAnimations = {};
+      this.rawLoadedAnimations[key] = gltf.animations || [];
+      this.buildHelipadComposite();
+      if (this.activeToolId === 'helipad') {
+        this.updateGhostMesh();
+      }
+    } else {
+      if (key === 'cabin') {
+        const cabinPlinthGeo = new THREE.BoxGeometry(0.658, 1.0, 0.658);
+        cabinPlinthGeo.translate(0, -0.5, 0);
+        const cabinPlinthMat = new THREE.MeshStandardMaterial({
+          color: 0x3b3f46,
+          roughness: 0.9,
+          metalness: 0.05,
+          side: THREE.DoubleSide
+        });
+        const cabinPlinthMesh = new THREE.Mesh(cabinPlinthGeo, cabinPlinthMat);
+        cabinPlinthMesh.name = 'CabinFoundationSkirt';
+        cabinPlinthMesh.castShadow = true;
+        cabinPlinthMesh.receiveShadow = true;
+        cabinPlinthMesh.visible = false;
+        wrapperGroup.add(cabinPlinthMesh);
+      }
+
+      const wasFallback = this.fallbackModels.has(key);
+      this.fallbackModels.delete(key);
+      this.modelTemplates[key] = wrapperGroup;
+
+      if (wasFallback) {
+        this.upgradeFallbackObjects(key);
+      }
+      if (this.activeToolId === key) {
+        this.updateGhostMesh();
+      }
+    }
+  }
+
+  /**
+   * Fetch and parse a single GLB with an isolated GLTFLoader instance and automatic retries.
+   */
+  loadSingleModel(key, maxAttempts = 4) {
+    if (this.loadedRealModels.has(key)) {
+      return Promise.resolve(true);
+    }
+    if (this.loadingPromises.has(key)) {
+      return this.loadingPromises.get(key);
+    }
+
+    const path = this.modelPaths[key];
+    if (!path) return Promise.resolve(false);
+
+    const url = encodeURI(path);
+    const task = (async () => {
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} fetching ${path}`);
+          }
+          const buffer = await res.arrayBuffer();
+          const loader = new GLTFLoader();
+          const gltf = await new Promise((resolve, reject) => {
+            loader.parse(buffer, './Models/', resolve, reject);
+          });
+          this.processLoadedGLTF(key, gltf);
+          return true;
+        } catch (err) {
+          if (attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, 350 * attempt));
+          } else {
+            console.warn(`[ObjectManager] Failed to load model "${key}" after ${maxAttempts} attempts:`, err);
+          }
+        }
+      }
+      return false;
+    })().finally(() => {
+      this.loadingPromises.delete(key);
+    });
+
+    this.loadingPromises.set(key, task);
+    return task;
+  }
+
+  /**
+   * Ensure all GLB assets required by a selected build tool are loaded (high-priority on-demand retry).
+   */
+  ensureToolModelsLoaded(toolId) {
+    if (!toolId) return;
+    let keys;
+    if (toolId === 'house') {
+      keys = ['house1', 'house2', 'house3'];
+    } else if (toolId === 'helipad') {
+      keys = ['helipad', 'helicopter'];
+    } else if (toolId === 'propane') {
+      keys = ['propane', 'explodedGasoline'];
+    } else {
+      keys = [toolId];
+    }
+
+    keys.forEach((k) => {
+      if (!this.loadedRealModels.has(k)) {
+        this.loadSingleModel(k);
+      }
+    });
+  }
+
+  /**
+   * Swap any already-placed procedural fallback meshes of `type` to the newly loaded real GLB model.
+   */
+  upgradeFallbackObjects(type) {
+    const template = this.modelTemplates[type];
+    if (!template) return;
+
+    for (let x = 0; x < this.grid.length; x++) {
+      for (let z = 0; z < this.grid[x].length; z++) {
+        const cell = this.grid[x][z];
+        if (!cell || !cell.hasObject || cell.type !== type || !cell.isFallbackMesh) continue;
+
+        if (cell.mesh && this.scene) {
+          this.scene.remove(cell.mesh);
+        }
+
+        const newMesh = template.clone();
+        if (type === 'tree' && cell.randomYScale !== undefined) {
+          newMesh.scale.set(1.0, cell.randomYScale, 1.0);
+        }
+        this.applyObjectTransform(newMesh, type, cell.worldX, cell.worldZ, cell.randomYRotation || 0);
+        newMesh.traverse((child) => {
+          if (child.isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+
+        if (this.scene) {
+          this.scene.add(newMesh);
+        }
+        cell.mesh = newMesh;
+        cell.isFallbackMesh = false;
+      }
+    }
+  }
+
+  /**
+   * Load all GLTF models from ./Models/ with controlled concurrency, caching, and automatic retries.
    */
   loadGLTFModels() {
-    const modelPaths = {
-      tree: './Models/tree.glb',
-      brush: './Models/brush.glb',
-      log: './Models/log.glb',
-      rockwall: './Models/rockwall.glb',
-      wildflower: './Models/wildflower.glb',
-      boulder: './Models/boulder.glb',
-      tallgrass: './Models/tallgrass.glb',
-      helipad: './Models/helipad.glb',
-      helicopter: './Models/helicopter.glb',
-      house1: './Models/house1.glb',
-      house2: './Models/house2.glb',
-      house3: './Models/house3.glb',
-      cabin: './Models/cabin.glb',
-      pond: './Models/pond.glb',
-      propane: './Models/propane.glb',
-      explodedGasoline: './Models/exploded gasoline.glb',
-      campfire: './Models/campfire.glb',
-      slashpile: './Models/slashpile.glb',
-      logpile: './Models/logpile.glb'
+    const queue = Object.keys(this.modelPaths);
+    const CONCURRENCY = 4;
+
+    const runWorker = async () => {
+      while (queue.length > 0) {
+        const key = queue.shift();
+        if (!key || this.loadedRealModels.has(key)) continue;
+        await this.loadSingleModel(key);
+      }
     };
 
-    Object.entries(modelPaths).forEach(([key, path]) => {
-      fetch(path, { cache: 'no-store' })
-        .then((res) => {
-          if (!res.ok) throw new Error(`Failed to fetch ${path}: ${res.status}`);
-          return res.arrayBuffer();
-        })
-        .then((buffer) => {
-          this.gltfLoader.parse(
-            buffer,
-            './Models/',
-            (gltf) => {
-              const model = gltf.scene;
-              model.updateMatrixWorld(true);
-
-              // Compute bounding box for auto-centering and ground alignment
-              const box = new THREE.Box3().setFromObject(model);
-              const center = box.getCenter(new THREE.Vector3());
-
-              let anchorX = center.x;
-              let anchorZ = center.z;
-
-              // For helicopter.glb, center horizontally on the landing skids midpoint (excluding long tail boom skew)
-              if (key === 'helicopter') {
-                let skidMinX = Infinity;
-                let skidMaxX = -Infinity;
-                let skidMinZ = Infinity;
-                let skidMaxZ = -Infinity;
-                const vTmp = new THREE.Vector3();
-                const skidCeilingY = box.min.y + 0.05;
-
-                model.traverse((child) => {
-                  if (child.isMesh && child.geometry && child.geometry.attributes.position) {
-                    const posAttr = child.geometry.attributes.position;
-                    for (let i = 0; i < posAttr.count; i++) {
-                      vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(child.matrixWorld);
-                      if (vTmp.y <= skidCeilingY) {
-                        if (vTmp.x < skidMinX) skidMinX = vTmp.x;
-                        if (vTmp.x > skidMaxX) skidMaxX = vTmp.x;
-                        if (vTmp.z < skidMinZ) skidMinZ = vTmp.z;
-                        if (vTmp.z > skidMaxZ) skidMaxZ = vTmp.z;
-                      }
-                    }
-                  }
-                });
-
-                if (Number.isFinite(skidMinX) && Number.isFinite(skidMaxX)) {
-                  anchorX = (skidMinX + skidMaxX) * 0.5;
-                  anchorZ = (skidMinZ + skidMaxZ) * 0.5;
-                }
-              }
-
-              // Center X and Z at anchor (0, 0), align minimum Y to ground base (Y=0)
-              model.position.x -= anchorX;
-              model.position.z -= anchorZ;
-              model.position.y -= box.min.y;
-
-              // Wrap in a parent group so position offset is preserved when cloning
-              const wrapperGroup = new THREE.Group();
-              wrapperGroup.add(model);
-
-              wrapperGroup.traverse((child) => {
-                if (child.isMesh) {
-                  child.castShadow = true;
-                  child.receiveShadow = true;
-                  const mats = Array.isArray(child.material) ? child.material : [child.material];
-                  mats.forEach((mat) => {
-                    if (mat) {
-                      mat.side = THREE.DoubleSide;
-                      mat.needsUpdate = true;
-                    }
-                  });
-                }
-              });
-
-              // Handle special cases: House variants (with hillside stone foundation plinth) & Composite Helipad
-              if (key === 'house1' || key === 'house2' || key === 'house3') {
-                const subChild = model.children && model.children[0];
-                const houseScale = subChild && subChild.scale ? subChild.scale.x : 0.375;
-                const plinthSpan = Math.max(0.5, houseScale * 2.0 - 0.014);
-
-                const plinthGeo = new THREE.BoxGeometry(plinthSpan, 1.0, plinthSpan);
-                plinthGeo.translate(0, -0.5, 0); // Top flush at Y=0, extends downward to Y=-1 * scale.y
-                const plinthMat = new THREE.MeshStandardMaterial({
-                  color: 0x3b3f46,
-                  roughness: 0.9,
-                  metalness: 0.05,
-                  side: THREE.DoubleSide
-                });
-                const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
-                plinthMesh.name = 'HouseFoundationSkirt';
-                plinthMesh.castShadow = true;
-                plinthMesh.receiveShadow = true;
-                plinthMesh.visible = false;
-                wrapperGroup.add(plinthMesh);
-
-                if (key === 'house1') this.houseVariants[0] = wrapperGroup;
-                if (key === 'house2') this.houseVariants[1] = wrapperGroup;
-                if (key === 'house3') this.houseVariants[2] = wrapperGroup;
-
-                if (!this.modelTemplates['house']) {
-                  this.modelTemplates['house'] = wrapperGroup;
-                }
-                if (this.activeToolId === 'house') {
-                  this.updateGhostMesh();
-                }
-              } else if (key === 'helipad' || key === 'helicopter') {
-                this.rawLoadedModels[key] = wrapperGroup;
-                if (!this.rawLoadedAnimations) this.rawLoadedAnimations = {};
-                this.rawLoadedAnimations[key] = gltf.animations || [];
-                this.buildHelipadComposite();
-                if (this.activeToolId === 'helipad') {
-                  this.updateGhostMesh();
-                }
-              } else {
-                if (key === 'cabin') {
-                  const cabinPlinthGeo = new THREE.BoxGeometry(0.658, 1.0, 0.658);
-                  cabinPlinthGeo.translate(0, -0.5, 0);
-                  const cabinPlinthMat = new THREE.MeshStandardMaterial({
-                    color: 0x3b3f46,
-                    roughness: 0.9,
-                    metalness: 0.05,
-                    side: THREE.DoubleSide
-                  });
-                  const cabinPlinthMesh = new THREE.Mesh(cabinPlinthGeo, cabinPlinthMat);
-                  cabinPlinthMesh.name = 'CabinFoundationSkirt';
-                  cabinPlinthMesh.castShadow = true;
-                  cabinPlinthMesh.receiveShadow = true;
-                  cabinPlinthMesh.visible = false;
-                  wrapperGroup.add(cabinPlinthMesh);
-                }
-
-                this.modelTemplates[key] = wrapperGroup;
-                if (this.activeToolId === key) {
-                  this.updateGhostMesh();
-                }
-              }
-            },
-            () => { }
-          );
-        })
-        .catch(() => { });
-    });
+    for (let i = 0; i < CONCURRENCY; i++) {
+      runWorker();
+    }
   }
 
   /**
@@ -440,8 +561,8 @@ export class ObjectManager {
 
     let minFootprintY = centerY;
     for (let i = 0; i < sampleOffsets.length; i++) {
-      const sx = THREE.MathUtils.clamp(worldX + sampleOffsets[i][0], -6, 6);
-      const sz = THREE.MathUtils.clamp(worldZ + sampleOffsets[i][1], -6, 6);
+      const sx = THREE.MathUtils.clamp(worldX + sampleOffsets[i][0], -this.HALF_GRID, this.HALF_GRID);
+      const sz = THREE.MathUtils.clamp(worldZ + sampleOffsets[i][1], -this.HALF_GRID, this.HALF_GRID);
       const h = this.sampleTerrainHeight(sx, sz);
       if (h < minFootprintY) minFootprintY = h;
     }
@@ -541,10 +662,11 @@ export class ObjectManager {
 
     // Keyboard shortcut listeners (90° R key rotation, Escape cancel)
     window.addEventListener('keydown', (e) => {
+      if (document.body.classList.contains('menu-open')) return;
       if (e.key === 'r' || e.key === 'R') {
         if (this.activeToolId) {
           // Rotate by 90 degrees (Math.PI / 2)
-          this.placementRotationY = (this.placementRotationY + Math.PI / 2) % (Math.PI * 2);
+          this.placementRotationY = ((this.placementRotationY || 0) + Math.PI / 2) % (Math.PI * 2);
           this.updatePreviewVisuals();
         }
       }
@@ -582,6 +704,7 @@ export class ObjectManager {
             this.sculpter.brushRing.visible = false;
           }
 
+          this.ensureToolModelsLoaded(this.activeToolId);
           this.updateGhostMesh();
         }
       } else {
@@ -598,6 +721,7 @@ export class ObjectManager {
    */
   cancelActiveTool(clearSculpt = true) {
     this.activeToolId = null;
+    this.currentCell = null;
     this.hidePreviews();
     if (this.ui && this.ui.buildMode) {
       const allSquares = document.querySelectorAll('.build-square');
@@ -669,8 +793,13 @@ export class ObjectManager {
       return;
     }
 
-    const { cellX, cellZ, worldX, worldZ, terrainY } = this.currentCell;
-    const isOccupied = this.grid[cellX][cellZ].hasObject;
+    const { cellX, cellZ, worldX, worldZ } = this.currentCell;
+    const cellRow = this.grid[cellX];
+    if (!cellRow || !cellRow[cellZ]) {
+      this.hidePreviews();
+      return;
+    }
+    const isOccupied = Boolean(cellRow[cellZ].hasObject);
 
     if (this.brushCircle) this.brushCircle.visible = false;
     this.ghostGroup.visible = true;
@@ -706,37 +835,68 @@ export class ObjectManager {
   }
 
   /**
-   * Raycast mouse onto terrain & update cell tracking / continuous stamping
+   * Raycast mouse position onto active terrain mesh and resolve grid cell coordinates
    */
-  onPointerMove(e) {
+  updateCurrentCellFromEvent(e) {
+    if (!this.terrainMesh) {
+      this.currentCell = null;
+      return null;
+    }
+
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
-    if (!this.activeToolId) {
+    this.raycaster.setFromCamera(this.mouse, this.camera);
+    const intersects = this.raycaster.intersectObject(this.terrainMesh);
+
+    if (intersects.length === 0) {
+      this.currentCell = null;
+      return null;
+    }
+
+    const hitPoint = intersects[0].point;
+
+    let cellX = Math.floor(hitPoint.x + this.HALF_GRID);
+    let cellZ = Math.floor(hitPoint.z + this.HALF_GRID);
+
+    cellX = THREE.MathUtils.clamp(cellX, 0, this.GRID_DIVISIONS - 1);
+    cellZ = THREE.MathUtils.clamp(cellZ, 0, this.GRID_DIVISIONS - 1);
+
+    const worldX = cellX - this.HALF_GRID + 0.5;
+    const worldZ = cellZ - this.HALF_GRID + 0.5;
+    const terrainY = this.sampleTerrainHeight(worldX, worldZ);
+
+    this.currentCell = { cellX, cellZ, worldX, worldZ, terrainY };
+    return this.currentCell;
+  }
+
+  /**
+   * Raycast mouse onto terrain & update cell tracking / continuous stamping
+   */
+  onPointerMove(e) {
+    if (document.body.classList.contains('menu-open')) {
+      this.currentCell = null;
       this.hidePreviews();
       return;
     }
 
-    this.raycaster.setFromCamera(this.mouse, this.camera);
-    const intersects = this.raycaster.intersectObject(this.terrainMesh);
+    if (!this.activeToolId && !this.isRightMouseDown) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.hidePreviews();
+      return;
+    }
 
-    if (intersects.length > 0) {
-      const hitPoint = intersects[0].point;
+    const cell = this.updateCurrentCellFromEvent(e);
 
-      let cellX = Math.floor(hitPoint.x + this.HALF_GRID);
-      let cellZ = Math.floor(hitPoint.z + this.HALF_GRID);
-
-      cellX = THREE.MathUtils.clamp(cellX, 0, 11);
-      cellZ = THREE.MathUtils.clamp(cellZ, 0, 11);
-
-      const worldX = cellX - this.HALF_GRID + 0.5;
-      const worldZ = cellZ - this.HALF_GRID + 0.5;
-
-      const terrainY = this.sampleTerrainHeight(worldX, worldZ);
-
-      this.currentCell = { cellX, cellZ, worldX, worldZ, terrainY };
-      this.updatePreviewVisuals();
+    if (cell) {
+      if (this.activeToolId) {
+        this.updatePreviewVisuals();
+      } else {
+        this.hidePreviews();
+      }
 
       // Continuous Left-Click Stamping when dragging mouse with build tool active
       if (this.isMouseDown && this.activeToolId) {
@@ -751,53 +911,62 @@ export class ObjectManager {
         if (this.controls) {
           this.controls.enabled = false;
         }
-        const { cellX, cellZ } = this.currentCell;
-        if (this.grid[cellX][cellZ].hasObject) {
+        const { cellX, cellZ } = cell;
+        if (this.grid[cellX] && this.grid[cellX][cellZ] && this.grid[cellX][cellZ].hasObject) {
           this.deleteObjectAtCell(cellX, cellZ);
         }
       }
     } else {
-      this.currentCell = null;
       this.hidePreviews();
     }
   }
 
   onPointerDown(e) {
-    if (!this.currentCell) return;
+    if (document.body.classList.contains('menu-open')) return;
 
-    // LEFT-CLICK (Button 0): Place object on empty cell
+    // LEFT-CLICK (Button 0): Place object on empty cell when a build tool is active
     if (e.button === 0 && this.activeToolId) {
-      this.isMouseDown = true;
+      const cell = this.updateCurrentCellFromEvent(e);
+      if (!cell) return;
 
+      this.isMouseDown = true;
       if (this.controls) {
         this.controls.enabled = false;
       }
 
+      this.updatePreviewVisuals();
       this.placeObjectAtCurrentCell();
+      return;
     }
 
     // RIGHT-CLICK (Button 2): Dedicated Deletion Button with Camera Lock
     if (e.button === 2) {
-      this.isRightMouseDown = true;
+      const cell = this.updateCurrentCellFromEvent(e);
+      if (!cell) return;
 
-      // Immediately disable camera controls during Right-Click deletion
-      if (this.controls) {
-        this.controls.enabled = false;
-      }
+      const { cellX, cellZ } = cell;
+      const hasObj = Boolean(this.grid[cellX] && this.grid[cellX][cellZ] && this.grid[cellX][cellZ].hasObject);
 
-      const { cellX, cellZ } = this.currentCell;
-      if (this.grid[cellX][cellZ].hasObject) {
-        this.deleteObjectAtCell(cellX, cellZ);
+      // Lock camera & sweep-delete when build tool is active or right-clicking directly on a placed object
+      if (this.activeToolId || hasObj) {
+        this.isRightMouseDown = true;
+        if (this.controls) {
+          this.controls.enabled = false;
+        }
+        if (hasObj) {
+          this.deleteObjectAtCell(cellX, cellZ);
+        }
       }
     }
   }
 
   onPointerUp() {
+    const wasInteracting = this.isMouseDown || this.isRightMouseDown;
     this.isMouseDown = false;
     this.isRightMouseDown = false;
 
-    // Re-enable camera controls when mouse button is released
-    if (this.controls) {
+    // Re-enable camera controls when mouse button is released (unless Main Menu showcase is open)
+    if (wasInteracting && this.controls && !document.body.classList.contains('menu-open')) {
       this.controls.enabled = true;
     }
   }
@@ -919,8 +1088,8 @@ export class ObjectManager {
     const { cellX, cellZ, type } = spec;
     if (cellX < 0 || cellX >= this.GRID_DIVISIONS || cellZ < 0 || cellZ >= this.GRID_DIVISIONS) return false;
 
-    const gridCell = this.grid[cellX][cellZ];
-    if (gridCell.hasObject) return false;
+    const gridCell = this.grid[cellX] && this.grid[cellX][cellZ];
+    if (!gridCell || gridCell.hasObject) return false;
 
     const { template, variantIndex } = this.resolveTemplate(type, spec.houseVariantIndex);
     if (!template) return false;
@@ -953,6 +1122,7 @@ export class ObjectManager {
       hasObject: true,
       mesh: newMesh,
       type,
+      isFallbackMesh: this.fallbackModels.has(type),
       houseVariantIndex: resolvedVariant !== undefined ? resolvedVariant : null,
       cellX,
       cellZ,
@@ -973,15 +1143,18 @@ export class ObjectManager {
     if (!this.activeToolId || !this.currentCell) return;
 
     const { cellX, cellZ } = this.currentCell;
-    if (this.grid[cellX][cellZ].hasObject) {
+    if (!this.grid[cellX] || !this.grid[cellX][cellZ] || this.grid[cellX][cellZ].hasObject) {
       return;
     }
 
     const { template, variantIndex } = this.resolveTemplate(this.activeToolId, null);
-    if (!template) return;
+    if (!template) {
+      this.ensureToolModelsLoaded(this.activeToolId);
+      return;
+    }
 
     const isRandomRotated = (this.activeToolId === 'brush' || this.activeToolId === 'log');
-    const finalYRotation = isRandomRotated ? (Math.random() * Math.PI * 2) : this.placementRotationY;
+    const finalYRotation = isRandomRotated ? (Math.random() * Math.PI * 2) : (this.placementRotationY || 0);
     const randomYScale = (this.activeToolId === 'tree') ? (0.75 + Math.random() * 0.6) : 1.0;
 
     const cellSpec = {
@@ -1008,9 +1181,9 @@ export class ObjectManager {
    * Remove an object directly without recording history (used by right-click delete, Clean Slate & Undo/Redo)
    */
   removeObjectDirect(cellX, cellZ) {
-    if (cellX < 0 || cellX >= this.GRID_DIVISIONS || cellZ < 0 || cellZ >= this.GRID_DIVISIONS) return null;
+    if (cellX < 0 || cellX >= this.grid.length || cellZ < 0 || cellZ >= this.grid[cellX].length) return null;
     const gridCell = this.grid[cellX][cellZ];
-    if (!gridCell.hasObject || !gridCell.mesh) return null;
+    if (!gridCell || !gridCell.hasObject || !gridCell.mesh) return null;
 
     const removedSpec = this.extractCellSpec(gridCell);
 
@@ -1039,13 +1212,13 @@ export class ObjectManager {
   }
 
   /**
-   * Snapshot all currently placed objects across the 12x12 grid (for Clean Slate undo)
+   * Snapshot all currently placed objects across the active grid (for Clean Slate undo)
    */
   captureAllObjects() {
     const specs = [];
-    for (let x = 0; x < 12; x++) {
-      for (let z = 0; z < 12; z++) {
-        const spec = this.extractCellSpec(this.grid[x][z]);
+    for (let x = 0; x < this.GRID_DIVISIONS; x++) {
+      for (let z = 0; z < this.GRID_DIVISIONS; z++) {
+        const spec = this.grid[x] && this.extractCellSpec(this.grid[x][z]);
         if (spec) specs.push(spec);
       }
     }
@@ -1053,12 +1226,12 @@ export class ObjectManager {
   }
 
   /**
-   * Remove all placed objects from the 12x12 grid without recording per-cell history
+   * Remove all placed objects from the active grid without recording per-cell history
    */
   clearAllObjectsDirect() {
-    for (let x = 0; x < 12; x++) {
-      for (let z = 0; z < 12; z++) {
-        if (this.grid[x][z].hasObject) {
+    for (let x = 0; x < this.grid.length; x++) {
+      for (let z = 0; z < this.grid[x].length; z++) {
+        if (this.grid[x][z] && this.grid[x][z].hasObject) {
           this.removeObjectDirect(x, z);
         }
       }
@@ -1080,9 +1253,9 @@ export class ObjectManager {
    * Dynamic Terrain Hugging: Updates slope-seated Y position & upright vs surface-hugging orientation live during sculpting
    */
   updatePlacedObjectsPositionAndOrientation() {
-    for (let x = 0; x < 12; x++) {
-      for (let z = 0; z < 12; z++) {
-        const item = this.grid[x][z];
+    for (let x = 0; x < this.GRID_DIVISIONS; x++) {
+      for (let z = 0; z < this.GRID_DIVISIONS; z++) {
+        const item = this.grid[x] && this.grid[x][z];
         if (item && item.hasObject && item.mesh) {
           this.applyObjectTransform(
             item.mesh,
@@ -1097,14 +1270,14 @@ export class ObjectManager {
   }
 
   /**
-   * Bilinearly sample exact terrain Y height at (worldX, worldZ) across the 36x36 terrain mesh
+   * Bilinearly sample exact terrain Y height at (worldX, worldZ) across the active terrain mesh
    */
   sampleTerrainHeight(worldX, worldZ) {
     if (!this.terrainMesh || !this.terrainMesh.geometry) return 0;
 
     const posAttr = this.terrainMesh.geometry.attributes.position;
     const vertsPerRow = Math.round(Math.sqrt(posAttr.count));
-    const segments = vertsPerRow - 1;
+    const segments = Math.max(1, vertsPerRow - 1);
 
     const fx = THREE.MathUtils.clamp(((worldX + this.HALF_GRID) / this.GRID_DIVISIONS) * segments, 0, segments);
     const fz = THREE.MathUtils.clamp(((worldZ + this.HALF_GRID) / this.GRID_DIVISIONS) * segments, 0, segments);
@@ -1137,7 +1310,7 @@ export class ObjectManager {
     if (!normalAttr) return new THREE.Vector3(0, 1, 0);
 
     const vertsPerRow = Math.round(Math.sqrt(normalAttr.count));
-    const segments = vertsPerRow - 1;
+    const segments = Math.max(1, vertsPerRow - 1);
 
     const fx = THREE.MathUtils.clamp(((worldX + this.HALF_GRID) / this.GRID_DIVISIONS) * segments, 0, segments);
     const fz = THREE.MathUtils.clamp(((worldZ + this.HALF_GRID) / this.GRID_DIVISIONS) * segments, 0, segments);

@@ -62,6 +62,8 @@ export function create12x12GridLines(terrainGeometry, gridDivisions = 12) {
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
   return geometry;
 }
 
@@ -102,6 +104,7 @@ export function update12x12GridLines(gridGeometry, terrainGeometry, gridDivision
   }
 
   linePosAttr.needsUpdate = true;
+  gridGeometry.computeBoundingSphere();
 }
 
 export class Sculpter {
@@ -210,12 +213,19 @@ export class Sculpter {
     const size = Number(newGridSize) || 12;
     this.finishActiveStroke();
     this.gridDivisions = size;
+    this.currentIntersection = null;
+    if (this.brushRing) {
+      this.brushRing.visible = false;
+    }
 
     const stride = size <= 24 ? 3 : 2;
     const segments = size * stride;
 
     const newTerrainGeo = new THREE.PlaneGeometry(size, size, segments, segments);
     newTerrainGeo.rotateX(-Math.PI / 2);
+    newTerrainGeo.computeVertexNormals();
+    newTerrainGeo.computeBoundingBox();
+    newTerrainGeo.computeBoundingSphere();
 
     if (this.terrainMesh) {
       if (this.terrainMesh.geometry) this.terrainMesh.geometry.dispose();
@@ -236,7 +246,7 @@ export class Sculpter {
     if (!this.isSculpting) return;
 
     this.isSculpting = false;
-    if (this.controls) {
+    if (this.controls && !document.body.classList.contains('menu-open')) {
       this.controls.enabled = true;
     }
 
@@ -337,6 +347,12 @@ export class Sculpter {
   }
 
   onPointerMove(e) {
+    if (document.body.classList.contains('menu-open')) {
+      this.currentIntersection = null;
+      this.brushRing.visible = false;
+      return;
+    }
+
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -363,6 +379,7 @@ export class Sculpter {
   }
 
   onPointerDown(e) {
+    if (document.body.classList.contains('menu-open')) return;
     // Only sculpt if primary mouse button (Left Click) is pressed & sculpt tool is active
     if (e.button !== 0 || !this.mode) return;
 
@@ -439,9 +456,9 @@ export class Sculpter {
       geo.computeVertexNormals();
       geo.computeBoundingSphere();
 
-      // Synchronize 12x12 green grid line positions
+      // Synchronize green grid line positions
       if (this.gridLinesMesh) {
-        update12x12GridLines(this.gridLinesMesh.geometry, geo);
+        update12x12GridLines(this.gridLinesMesh.geometry, geo, this.gridDivisions);
       }
 
       // Refresh cyan brush ring position over deformed terrain

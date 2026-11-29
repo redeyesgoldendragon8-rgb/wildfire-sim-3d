@@ -15,10 +15,27 @@
 
 import * as THREE from 'three';
 
-const COL_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
-const GRID_DIVISIONS = 12;
-const HALF_GRID = GRID_DIVISIONS / 2; // 6
-const TERRAIN_SEGMENTS = 36;
+let GRID_DIVISIONS = 12;
+let HALF_GRID = GRID_DIVISIONS / 2; // 6
+
+function colIndexToLabel(colIdx) {
+  if (colIdx < 0) return '?';
+  if (colIdx < 26) return String.fromCharCode(65 + colIdx);
+  return `A${String.fromCharCode(65 + (colIdx - 26))}`;
+}
+
+function colLabelToIndex(label) {
+  const upper = (label || '').toUpperCase();
+  if (upper.length === 1) {
+    const code = upper.charCodeAt(0) - 65;
+    return code >= 0 && code < 26 ? code : -1;
+  }
+  if (upper.length === 2 && upper[0] === 'A') {
+    const code = upper.charCodeAt(1) - 65;
+    return code >= 0 && code < 26 ? 26 + code : -1;
+  }
+  return -1;
+}
 
 const OBJECT_LABELS = {
   tree: 'Tree',
@@ -86,25 +103,25 @@ export class DevTools {
   }
 
   /**
-   * Convert (cellX, cellZ) indices (0..11) to Battleship coordinate string (e.g. 'A1'..'L12')
+   * Convert (cellX, cellZ) indices to Battleship coordinate string (e.g. 'A1'..'L12', 'A1'..'X24', 'A1'..'AF32')
    */
   static cellToCoord(cellX, cellZ) {
     if (cellX < 0 || cellX >= GRID_DIVISIONS || cellZ < 0 || cellZ >= GRID_DIVISIONS) {
       return null;
     }
-    return `${COL_LETTERS[cellX]}${cellZ + 1}`;
+    return `${colIndexToLabel(cellX)}${cellZ + 1}`;
   }
 
   /**
-   * Convert Battleship coordinate string (e.g. 'C5') to { cellX, cellZ }
+   * Convert Battleship coordinate string (e.g. 'C5', 'AA14') to { cellX, cellZ }
    */
   static coordToCell(coord) {
     if (typeof coord !== 'string' || coord.length < 2) return null;
-    const letter = coord[0].toUpperCase();
-    const num = parseInt(coord.slice(1), 10);
-    const cellX = COL_LETTERS.indexOf(letter);
-    const cellZ = num - 1;
-    if (cellX === -1 || isNaN(cellZ) || cellZ < 0 || cellZ >= GRID_DIVISIONS) {
+    const match = /^([A-Za-z]+)(\d+)$/.exec(coord.trim());
+    if (!match) return null;
+    const cellX = colLabelToIndex(match[1]);
+    const cellZ = parseInt(match[2], 10) - 1;
+    if (cellX === -1 || cellX >= GRID_DIVISIONS || isNaN(cellZ) || cellZ < 0 || cellZ >= GRID_DIVISIONS) {
       return null;
     }
     return { cellX, cellZ };
@@ -185,10 +202,35 @@ export class DevTools {
   }
 
   /**
-   * Pre-build all 144 coordinate rows sorted by column then row (A1..A12, B1..B12, ... L1..L12)
+   * Resize coordinate overlay, wind arrows, and square registry dynamically (6x6, 12x12, 24x24, 32x32)
+   */
+  resizeGrid(newGridSize) {
+    const size = Number(newGridSize) || 12;
+    GRID_DIVISIONS = size;
+    HALF_GRID = size / 2;
+    this.lastTerrainVersion = -1;
+
+    this.buildWindArrows();
+    this.buildCoordinatePoints();
+    this.buildCoordinateObjectList();
+
+    if (this.isEnabled) {
+      this.syncTerrainHeights(true);
+      this.syncCoordinateObjects(true);
+      this.renderGridCoordinates();
+    }
+  }
+
+  /**
+   * Pre-build all coordinate rows sorted by column then row.
    * Updating rows in-place preserves scroll position when objects are added or deleted.
    */
   buildCoordinateObjectList() {
+    this.coordEntries = [];
+    this.coordMap = {};
+    if (this.objectsListEl) {
+      this.objectsListEl.innerHTML = '';
+    }
     const frag = document.createDocumentFragment();
 
     for (let cellX = 0; cellX < GRID_DIVISIONS; cellX++) {
@@ -222,6 +264,10 @@ export class DevTools {
 
     this.objectsListEl.appendChild(frag);
     this.occupiedCount = 0;
+    if (this.objectsHeader) {
+      const totalSquares = GRID_DIVISIONS * GRID_DIVISIONS;
+      this.objectsHeader.textContent = `Grid Squares (0/${totalSquares}):`;
+    }
   }
 
   /**
@@ -314,7 +360,8 @@ export class DevTools {
     if (countChanged || this.occupiedCount !== occupied) {
       this.occupiedCount = occupied;
       if (this.objectsHeader) {
-        this.objectsHeader.textContent = `Grid Squares (${occupied}/144):`;
+        const totalSquares = GRID_DIVISIONS * GRID_DIVISIONS;
+        this.objectsHeader.textContent = `Grid Squares (${occupied}/${totalSquares}):`;
       }
     }
   }
@@ -336,10 +383,13 @@ export class DevTools {
   }
 
   /**
-   * Build 3x3 grid of 9 medium wavy 3D wind arrows spread evenly across the 12x12 terrain
+   * Build 3x3 grid of 9 medium wavy 3D wind arrows spread evenly across the active terrain grid
    */
   buildWindArrows() {
-    const anchors = [-4, 0, 4];
+    this.windArrows = [];
+    this.sortedWindArrows = [];
+    const span = HALF_GRID * (2 / 3);
+    const anchors = [-span, 0, span];
     for (let r = 0; r < anchors.length; r++) {
       for (let c = 0; c < anchors.length; c++) {
         const arrow = {
@@ -358,17 +408,19 @@ export class DevTools {
   }
 
   /**
-   * Build 3D anchor points for outer A–L / 1–12 headers and all 144 inner cells (A1–L12)
+   * Build 3D anchor points for outer column/row headers and all inner cells
    */
   buildCoordinatePoints() {
-    const borderOffset = HALF_GRID + 0.6; // 6.6 units from origin (just outside the 12x12 border)
+    this.borderPoints = [];
+    this.cellPoints = [];
+    const borderOffset = HALF_GRID + 0.6;
 
-    // 1. Column Headers A–L along North edge (Z = -6.6, West -X to East +X)
+    // 1. Column Headers along North edge (Z = -borderOffset, West -X to East +X)
     for (let cellX = 0; cellX < GRID_DIVISIONS; cellX++) {
       const worldX = cellX - HALF_GRID + 0.5;
       const worldZ = -borderOffset;
       this.borderPoints.push({
-        text: COL_LETTERS[cellX],
+        text: colIndexToLabel(cellX),
         sampleX: worldX,
         sampleZ: -HALF_GRID,
         worldX,
@@ -414,20 +466,21 @@ export class DevTools {
   }
 
   /**
-   * Bilinearly sample exact terrain Y height at (x, z) in [-6, 6]
+   * Bilinearly sample exact terrain Y height at (x, z) across the active terrain mesh
    */
   sampleTerrainY(x, z) {
     if (!this.terrainMesh || !this.terrainMesh.geometry) return 0;
     const posAttr = this.terrainMesh.geometry.attributes.position;
-    const vertsPerRow = TERRAIN_SEGMENTS + 1; // 37
+    const vertsPerRow = Math.round(Math.sqrt(posAttr.count));
+    const segments = Math.max(1, vertsPerRow - 1);
 
-    const fx = THREE.MathUtils.clamp(((x + HALF_GRID) / GRID_DIVISIONS) * TERRAIN_SEGMENTS, 0, TERRAIN_SEGMENTS);
-    const fz = THREE.MathUtils.clamp(((z + HALF_GRID) / GRID_DIVISIONS) * TERRAIN_SEGMENTS, 0, TERRAIN_SEGMENTS);
+    const fx = THREE.MathUtils.clamp(((x + HALF_GRID) / GRID_DIVISIONS) * segments, 0, segments);
+    const fz = THREE.MathUtils.clamp(((z + HALF_GRID) / GRID_DIVISIONS) * segments, 0, segments);
 
     const ix0 = Math.floor(fx);
     const iz0 = Math.floor(fz);
-    const ix1 = Math.min(ix0 + 1, TERRAIN_SEGMENTS);
-    const iz1 = Math.min(iz0 + 1, TERRAIN_SEGMENTS);
+    const ix1 = Math.min(ix0 + 1, segments);
+    const iz1 = Math.min(iz0 + 1, segments);
 
     const tx = fx - ix0;
     const tz = fz - iz0;
@@ -550,7 +603,7 @@ export class DevTools {
     const perpX = Math.sin(rad);
     const perpZ = Math.cos(rad);
 
-    const halfLen = 1.5; // ~3.0 grid squares long per arrow
+    const halfLen = Math.max(1.0, HALF_GRID * 0.25); // Proportional ~3 squares on 12x12, scales smoothly to 6x6/24x24/32x32
     const waveCycles = 1.65 * Math.PI * 2; // Smooth ~1.65 sine waves per arrow
     const waveAmp = 0.24; // Side-to-side slither amplitude in grid units
     const nowSec = now * 0.001;
@@ -744,8 +797,9 @@ export class DevTools {
     ctx.lineJoin = 'round';
     ctx.miterLimit = 2;
 
-    // 1. Inner Square Coordinates (A1–L12) — plain grey, crisp & readable from any distance
-    ctx.font = '700 15px ui-monospace, SFMono-Regular, Consolas, "Segoe UI", monospace';
+    // 1. Inner Square Coordinates — plain grey, crisp & readable across 6x6 through 32x32
+    const innerFontPx = GRID_DIVISIONS >= 24 ? 11 : 15;
+    ctx.font = `700 ${innerFontPx}px ui-monospace, SFMono-Regular, Consolas, "Segoe UI", monospace`;
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
     ctx.fillStyle = '#9ca3af';

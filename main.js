@@ -164,6 +164,7 @@ export const mainMenu = initMainMenu({
   objectManager,
   fireSim,
   fireVFX,
+  devTools,
   audio,
   ui,
   historyManager

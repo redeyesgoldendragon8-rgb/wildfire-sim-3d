@@ -30,6 +30,7 @@ export class MainMenu {
     this.objectManager = options.objectManager || null;
     this.fireSim = options.fireSim || null;
     this.fireVFX = options.fireVFX || null;
+    this.devTools = options.devTools || null;
     this.audio = options.audio || null;
     this.ui = options.ui || null;
     this.historyManager = options.historyManager || null;
@@ -73,19 +74,47 @@ export class MainMenu {
     } catch (_) { }
   }
 
-  applyGridSize(newSize) {
+  applyGridSize(newSize, { forceReset = true } = {}) {
     const size = [6, 12, 24, 32].includes(Number(newSize)) ? Number(newSize) : 12;
+    const alreadyMatching = Boolean(this.objectManager && this.objectManager.GRID_DIVISIONS === size);
+
     this.settings.gridSize = size;
     this.saveSettings();
 
+    if (!forceReset && alreadyMatching) {
+      this.updateFooterMeta();
+      this.syncSettingsUI();
+      return;
+    }
+
+    if (this.audio && typeof this.audio.stopAll === 'function') {
+      this.audio.stopAll();
+    }
+    if (this.fireVFX && typeof this.fireVFX.clearAllEffects === 'function') {
+      this.fireVFX.clearAllEffects();
+    }
+    if (this.ui && this.ui.buildMode && typeof this.ui.buildMode.disarmCleanSlate === 'function') {
+      this.ui.buildMode.disarmCleanSlate();
+    }
+    if (this.objectManager && typeof this.objectManager.clearAllObjectsDirect === 'function') {
+      this.objectManager.clearAllObjectsDirect();
+    }
+
+    // Rebuild 3D terrain & grid overlay geometry FIRST so all downstream grid managers see exact new bounds
     if (this.sculpter && typeof this.sculpter.setGridSize === 'function') {
       this.sculpter.setGridSize(size);
     }
     if (this.objectManager && typeof this.objectManager.resizeGrid === 'function') {
       this.objectManager.resizeGrid(size);
+      if (this.objectManager.activeToolId) {
+        this.objectManager.updateGhostMesh();
+      }
     }
     if (this.fireSim && typeof this.fireSim.resizeGrid === 'function') {
       this.fireSim.resizeGrid(size);
+    }
+    if (this.devTools && typeof this.devTools.resizeGrid === 'function') {
+      this.devTools.resizeGrid(size);
     }
     if (this.historyManager) {
       this.historyManager.undoStack = [];
@@ -408,7 +437,7 @@ export class MainMenu {
     gridGroup.querySelectorAll('[data-grid]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (this.audio) this.audio.playUIClick();
-        this.applyGridSize(parseInt(btn.dataset.grid, 10));
+        this.applyGridSize(parseInt(btn.dataset.grid, 10), { forceReset: false });
       });
     });
 

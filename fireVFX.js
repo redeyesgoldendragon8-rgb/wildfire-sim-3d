@@ -276,8 +276,9 @@ export class FireVFX {
    * Align a ground ember carpet plane flush to sculpted terrain height & slope normal
    */
   alignCarpetToTerrain(mesh, wx, wz, fallbackY = 0) {
-    const clampedX = THREE.MathUtils.clamp(wx, -6, 6);
-    const clampedZ = THREE.MathUtils.clamp(wz, -6, 6);
+    const halfGrid = (this.objectManager && this.objectManager.HALF_GRID) || 6;
+    const clampedX = THREE.MathUtils.clamp(wx, -halfGrid, halfGrid);
+    const clampedZ = THREE.MathUtils.clamp(wz, -halfGrid, halfGrid);
 
     if (
       this.objectManager &&
@@ -327,7 +328,7 @@ export class FireVFX {
     geo.setAttribute('customColor', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
     geo.setAttribute('alpha', new THREE.BufferAttribute(alphas, 1));
-    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2, 0), 40);
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 4, 0), 90);
 
     const mat = new THREE.ShaderMaterial({
       uniforms: {
@@ -1311,7 +1312,8 @@ export class FireVFX {
 
     // Coalescing Fire Bridges & Crown-Fire Tongues across unique adjacent burning pairs
     const BRIDGE_DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]];
-    for (const cellA of flameCellByKey.values()) {
+    if (this.enableBridges) {
+      for (const cellA of flameCellByKey.values()) {
       for (let d = 0; d < BRIDGE_DIRS.length; d++) {
         const dx = BRIDGE_DIRS[d][0];
         const dz = BRIDGE_DIRS[d][1];
@@ -1445,6 +1447,7 @@ export class FireVFX {
           });
         }
       }
+    }
     }
 
     // Remove extinguished plumes & bridges; smoothly fade out cooling ground ember carpets over ~2.5s

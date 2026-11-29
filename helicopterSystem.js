@@ -20,7 +20,6 @@
 
 import * as THREE from 'three';
 
-const COL_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
 let GRID_DIVISIONS = 12;
 let HALF_GRID = 6;
 
@@ -379,7 +378,7 @@ export class HelicopterSystem {
             key,
             padCellX: x,
             padCellZ: z,
-            padCoord: cellToCoord(x, cell.cellZ),
+            padCoord: cellToCoord(x, z),
             padWorldX: cell.worldX,
             padWorldZ: cell.worldZ,
             padMesh: cell.mesh,
