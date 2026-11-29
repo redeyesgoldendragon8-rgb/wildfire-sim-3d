@@ -1,210 +1,206 @@
-# Wildfire Simulation - Developer Documentation
+# Wildfire Sim 3D — Version 1.0 Developer Documentation
 
 ## 1. Overview & Architecture
 
-**Wildfire Sim** is an interactive 3D web application for simulating and visualizing wildfire dynamics, terrain sculpting, 3D scene building, and live atmospheric parameters. The application combines a Three.js WebGL viewport with a glassmorphism UI side panel, floating simulation playback controls, a Blender-style 3D viewport compass, developer inspection overlays, an undo/redo history stack, and a GPU-batched 3D fire/smoke VFX system.
+**Wildfire Sim 3D** (v1.0) is an interactive, browser-native 3D wildland fire physics sandbox, terrain builder, aerial firefighting simulator, and cloud scenario-sharing platform. Built with vanilla ES Modules, Three.js, Web Audio API, and Supabase, the application runs with zero build-step overhead locally and in production.
+
+### Core System Layers
+1. **3D Viewport & Sandbox Builder (`main.js`, `sculpt.js`, `objects.js`, `history.js`)**:
+   - Supports dynamic square grid sizes (**`6×6`**, **`12×12`**, **`24×24`**, and **`32×32`**) with real-time linear-falloff terrain sculpting, live green wireframe grid conformity, 15 custom `.glb` placeable assets, slope-aware foundation skirts vs. surface-hugging orientation, and a 100-step `Ctrl+Z` / `Ctrl+Y` Undo/Redo + 2-click **Clean Slate** history stack.
+2. **Wildfire Physics, Aerial Firefighting & GPU VFX (`fireSim.js`, `fireVFX.js`, `helicopterSystem.js`, `simTimer.js`)**:
+   - Operates strictly on placed objects (`null` empty cells never conduct or accumulate heat), scaling ignition thresholds, heat output, and burn duration live from Control Mode atmospheric sliders (`Temperature`, `Humidity`, `Wind Speed`, `Wind Direction`, `Fuel Moisture`).
+   - Features coalescing multi-cell flame bridges, terrain-hugging ember carpets, Propane Tank 2-cell chain blasts + exploded wreckage mesh swapping, Pond dampening auras + steam evaporation, and autonomous Bambi Bucket firefighting helicopters with exclusive pond reservation locks and FIFO air-traffic holding queues.
+3. **HUD, Audio & Inspection Layer (`ui.js`, `buildMode.js`, `sculptMode.js`, `controlMode.js`, `compassGizmo.js`, `devTools.js`, `audio.js`)**:
+   - Collapsible right-hand **Build / Control** drawer, top-left Blender-style 3D camera/wind compass gizmo, top-center **Play / Pause / Reset / 1x–1.5x–2x Speed / Publish / Menu + Stopwatch** bar, Backtick (`` ` ``) Developer Tools coordinate & telemetry overlay, and a dual-`AudioContext` Web Audio soundscape with sample-accurate Pause freeze-frame.
+4. **Open-Center Main Menu, 360° Cloud Showcase & Supabase Backend (`menu.js`, `menu.css`, `presets.js`, `supabaseClient.js`)**:
+   - Unobstructed open-center main menu framing a continuous 360° 3D showcase orbit, 60-second active-project idle auto-save to `localStorage`, non-repeating shuffled cloud preset showcase rotation, silent anonymous guest authentication, live Cloud Preset Library (`All` / `Official` / `Community` / `My Maps`), and Super Admin (`owner`) moderation + exclusive royal-gold UI/VFX theme.
 
 ### Tech Stack
-- **HTML5 / CSS3**: Vanilla CSS design system featuring dark mode aesthetics, glassmorphism, responsive grid layouts, and custom HUD components.
-- **JavaScript (ES Modules)**: Native ES Module architecture loaded via browser `importmap`.
-- **Three.js (v0.160.0)**: 3D WebGL renderer, perspective camera, custom `ShaderMaterial` GPU particle pools, additive sprite plumes, `GLTFLoader`, dynamic lighting, and `OrbitControls`.
-- **Node.js & npm**: Local static web server hosting using `serve`.
+- **Frontend**: HTML5, CSS3 (cyber-glass & dark glassmorphism themes), Vanilla JavaScript (ES Modules via `<script type="importmap">`).
+- **3D Rendering**: Three.js `v0.160.0` (`WebGLRenderer`, `PerspectiveCamera`, `OrbitControls`, `GLTFLoader`, `AnimationMixer`, custom `ShaderMaterial` GPU particle pools, layered additive `Sprite` plumes, pooled `PointLight` clusters).
+- **Audio**: Native Web Audio API (`AudioContext` × 2 for independent simulation freeze-frame vs. responsive UI clicks) + 13 `.wav` assets.
+- **Cloud Backend & Auth**: Supabase (`@supabase/supabase-js` v2 via jsDelivr ESM CDN) — PostgreSQL (`public.presets`, `public.user_roles`), Row Level Security (RLS), Silent Anonymous Auth, and Email/Password Owner Auth.
+- **Hosting & CI/CD**: GitHub (`wildfire-sim-3d`) → Vercel static production pipeline (`wildfire-sim-3d.vercel.app`), plus local static hosting via `npx serve .`.
 
 ---
 
-## 2. Project File Structure
+## 2. Project File Map
 
-| File | Description |
+| File | Role & Responsibilities |
 | :--- | :--- |
-| [`index.html`](file:///c:/Users/diego/Wildfire-sim.js/index.html) | Main entry point. Defines full-screen layout, `ui.css` & `menu.css` imports, and Three.js CDN importmap. |
-| [`main.js`](file:///c:/Users/diego/Wildfire-sim.js/main.js) | Slim 3D engine bootstrapper. Initializes Three.js scene, camera, renderer, `OrbitControls`, terrain & grid overlay, `audio`, `sculpter`, `objectManager`, `compassGizmo`, `fireVFX`, `fireSim`, `historyManager`, `devTools`, `mainMenu`, resize listener, and delta-timed render loop. |
-| [`menu.js`](file:///c:/Users/diego/Wildfire-sim.js/menu.js) | Modular Cyber-Glass Main Menu controller. Manages the rising ember background canvas, 180° plain-grid showcase camera orbit, Play/Presets/Instructions/Settings modals, and `localStorage` persistence (`wildfire_sim_settings_v1`). |
-| [`menu.css`](file:///c:/Users/diego/Wildfire-sim.js/menu.css) | Stylesheet for the translucent cyber-glass Main Menu overlay, ember canvas, scrollable modals, HUD hiding (`body.menu-open`), and top-bar `☰ Menu` button. |
-| [`presets.js`](file:///c:/Users/diego/Wildfire-sim.js/presets.js) | Modular Preset catalog & loader containing Phase 1 Plain-Grid placeholders (`6×6`, `12×12`, `24×24`, `32×32`) and Phase 2 Official/Community preset hooks. |
-| [`audio.js`](file:///c:/Users/diego/Wildfire-sim.js/audio.js) | Modular Web Audio API Sound Manager using dual `AudioContext`s (`simCtx` + `uiCtx`), 13 Mixkit `.wav` SFX in `assets/sounds/`, 4 dynamic ambient loops, 9 randomized/throttled one-shots, `0.95` default master ceiling, Master/SFX/Wind sliders, Pause suspend/resume, and HUD mute toggle. |
-| [`helicopterSystem.js`](file:///c:/Users/diego/Wildfire-sim.js/helicopterSystem.js) | Wildland Firefighting Helicopter physics, triage AI, 3-stage Bambi Bucket loop, `THREE.AnimationMixer` main & tail rotor animations (`SPIN_UP` / airborne / `SPIN_DOWN`), audio telemetry, and dynamic grid airspace bounds. |
-| [`ui.js`](file:///c:/Users/diego/Wildfire-sim.js/ui.js) | Collapsible Right UI side panel manager. Manages drawer toggle animations, mode switching between **Build** and **Control**, and horizontal sliding track layout. |
-| [`buildMode.js`](file:///c:/Users/diego/Wildfire-sim.js/buildMode.js) | Build Palette component. Displays the 15-item 3-column build grid, mounts `sculptMode.js`, and provides the 2-click confirmation **Clean Slate** button at the bottom of Build Mode. |
-| [`sculptMode.js`](file:///c:/Users/diego/Wildfire-sim.js/sculptMode.js) | Terrain Sculpting UI component. Provides Green `+` (Raise) & Red `−` (Lower) circular tool buttons, Strength slider (1%–100%), and 5-step snapping Radius slider (1–5). |
-| [`sculpt.js`](file:///c:/Users/diego/Wildfire-sim.js/sculpt.js) | Real-time 3D Terrain Sculpting engine. Handles raycasting, linear falloff vertex deformation, cyan cursor ring, dynamic grid resizing (`6×6`–`32×32`), wireframe synchronization, object terrain-hugging triggers, sculpt audio, and stroke-level `Float32Array` snapshots for `Ctrl+Z`. |
-| [`objects.js`](file:///c:/Users/diego/Wildfire-sim.js/objects.js) | 3D Object Placement, Grid Data & Terrain Hugging Manager. Loads all `.glb` models (including `pond.glb`, animated `helicopter.glb` clips, and `exploded gasoline.glb`), manages dynamic grid resizing, live mesh variant swapping (`setCellMeshVariant`), ghost previews, surface normal alignment, and undo/redo hooks. |
-| [`controlMode.js`](file:///c:/Users/diego/Wildfire-sim.js/controlMode.js) | Simulation Control Panel component. Features a 360° interactive SVG wind compass (`90° N` default), Imperial/Metric display unit switching (`setUnits`), and bi-directionally synced sliders/inputs for Temperature, Humidity, Wind Speed, and Fuel Moisture Content. |
-| [`compassGizmo.js`](file:///c:/Users/diego/Wildfire-sim.js/compassGizmo.js) | Top-left Blender-style 3D viewport compass & wind direction gizmo. Syncs in 3D with camera orientation, renders depth-sorted `N/E/S/W` orbs, shows the live 3D wind vector arrow + readout badge, and supports drag-to-orbit & click-axis snapping. |
-| [`devTools.js`](file:///c:/Users/diego/Wildfire-sim.js/devTools.js) | Developer Tools overlay toggled with `` ` `` (Backtick/Tilde). Renders constant-screen-size plain grey grid coordinates, left-side live variable + `Elapsed Time` readout, compact scrollable object & timestamped fire-state detector list, and animated wavy 3D wind arrows. |
-| [`fireSim.js`](file:///c:/Users/diego/Wildfire-sim.js/fireSim.js) | Modular grid-based Wildfire Simulation engine & top-center **Play / Pause / Reset / 1x–1.5x–2x Speed / Menu + Timer** HUD. Implements base stats, live Control Panel formulas, directional heat transfer, Propane detonation + exploded mesh swap, dynamic grid resizing, freeze-frame pause coordination, and Smart Auto-Stop. |
-| [`simTimer.js`](file:///c:/Users/diego/Wildfire-sim.js/simTimer.js) | Modular Elapsed Simulation Stopwatch & Formatter. Tracks active fire duration, formats zero-jitter tabular `MM:SS.ds` readouts (`00:14.3s`), and manages `PAUSED` / `WAITING` / `RUNNING` / `BURNOUT` timer states without adding code to `main.js`. |
-| [`fireVFX.js`](file:///c:/Users/diego/Wildfire-sim.js/fireVFX.js) | Lightweight 3D Fire, Smoke, Ember, Explosion & Charring VFX system with `Low / Medium / High` VFX Quality scaling (`setQuality`), full Pause freeze-frame (`isPaused` + frozen `lastClockMs`), wind-leaning plumes, GPU particle pools, pooled `PointLight` firelight, and propane fireball shockwaves. |
-| [`history.js`](file:///c:/Users/diego/Wildfire-sim.js/history.js) | Undo / Redo & Clean Slate History Manager (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`). Tracks object placements, deletions, sculpt strokes, and full-map Clean Slate wipes (stopping active audio and resetting timer). |
-| [`ui.css`](file:///c:/Users/diego/Wildfire-sim.js/ui.css) | Master stylesheet covering the collapsible right drawer, Build/Sculpt/Clean Slate UI, Control compass & sliders, top-left 3D compass HUD, top-center playback + speed HUD, floating audio mute button, and DevTools overlays. |
-| [`.gitignore`](file:///c:/Users/diego/Wildfire-sim.js/.gitignore) | Git ignore rules excluding `node_modules/`, `.env*`, OS/IDE metadata, logs, and temporary Blender backup files (`*.blend1`). |
-| [`package.json`](file:///c:/Users/diego/Wildfire-sim.js/package.json) | Node project configuration containing `npm start` and `npm run dev` hosting scripts using `serve`. |
+| [`index.html`](file:///c:/Users/diego/Wildfire-sim.js/index.html) | Application entry point. Loads `ui.css` & `menu.css`, defines the Three.js `v0.160.0` CDN `importmap`, and boots `main.js`. |
+| [`main.js`](file:///c:/Users/diego/Wildfire-sim.js/main.js) | Slim 3D engine bootstrapper. Initializes Silent Cloud Auth (`initSupabaseAuth()`), Three.js scene/camera/renderer, `OrbitControls`, terrain & grid meshes, `audio`, `sculpter`, `objectManager`, `compassGizmo`, `fireVFX`, `fireSim`, `historyManager`, `devTools`, `mainMenu`, Clean Slate draft clearing, and the delta-timed render loop. |
+| [`supabaseClient.js`](file:///c:/Users/diego/Wildfire-sim.js/supabaseClient.js) | Supabase client & authentication manager. Establishes persistent silent guest sessions (`signInAnonymously()`), checks `public.user_roles` (`role === 'owner'`), exposes reactive `onAuthStateChanged()` listeners, and provides `signInAsOwner()` / `signOutToGuest()`. |
+| [`presets.js`](file:///c:/Users/diego/Wildfire-sim.js/presets.js) | Cloud Preset Library service, 4 built-in Plain Grid starter templates (`6×6`, `12×12`, `24×24`, `32×32`), clean unburned map blueprint serializer (`serializeCurrentMap()`), full scenario loader (`applyPresetRecord()`), and Supabase CRUD (`fetchCloudPresets`, `publishCloudPreset`, `toggleCloudPresetOfficial`, `deleteCloudPreset`). |
+| [`menu.js`](file:///c:/Users/diego/Wildfire-sim.js/menu.js) | Open-center Main Menu, 360° background showcase controller, 60-second idle `localStorage` draft auto-save & startup recovery, Fisher–Yates non-repeating cloud preset shuffle queue, Cloud Presets browser modal, Publish Preset modal, Instructions Guide, Settings, and Super Admin (`isOwner`) moderation + Golden Owner theme/sparks. |
+| [`menu.css`](file:///c:/Users/diego/Wildfire-sim.js/menu.css) | Stylesheet for the open-center Main Menu layout, `#menu-showcase-veil` crossfades, ember canvas, cyber-glass sub-modals, Cloud Preset cards/tabs/filters, Publish form, Owner Access login, and the `body.owner-theme` royal gold visual override. |
+| [`fireSim.js`](file:///c:/Users/diego/Wildfire-sim.js/fireSim.js) | Grid-based Wildfire Simulation engine & top-center **Play / Pause / Reset / 1x–1.5x–2x Speed / Publish / Menu + Stopwatch** HUD. Computes live effective ignition/heat/fuel formulas, wind/slope/diagonal heat transfer, Pond dampening & evaporation, water-drop retardant buffs, Propane 2-cell radial blasts, dynamic grid resizing, and Smart Auto-Stop. |
+| [`fireVFX.js`](file:///c:/Users/diego/Wildfire-sim.js/fireVFX.js) | GPU-batched 3D Fire, Smoke, Ember, Steam, Water-Drop & Explosion VFX engine. Includes coalescing adjacent-cell flame bridges & crown-fire tongues, terrain-hugging ground ember carpets (`2.5s` post-burnout fade), `Low / Medium / High` VFX quality scaling, pooled warm `PointLight` clusters, `#1e1e1e` charring, and complete Pause freeze-frame. |
+| [`helicopterSystem.js`](file:///c:/Users/diego/Wildfire-sim.js/helicopterSystem.js) | Autonomous Wildland Firefighting Helicopter physics & AI. Features tilt-to-move pitch/roll/yaw aerodynamics, `THREE.AnimationMixer` main/tail rotor animations, `>= 45 km/h` high-wind safety grounding, 3-tier target triage (`House/Cabin` → `Propane` → `Downwind Front`), exclusive `reservedByHelicopterId` pond locks, and FIFO `WAITING_FOR_WATER` standoff hover queues. |
+| [`objects.js`](file:///c:/Users/diego/Wildfire-sim.js/objects.js) | 3D Object Placement, Dynamic Grid (`6×6`–`32×32`) & Terrain Hugging Manager. Loads 19 `.glb` models with concurrency/retries, handles upright hillside seating (`0.35` blend + dynamic stone foundation skirts on `house`, `cabin`, `helipad`) vs. surface-hugging slope alignment (`campfire`, `pond`, `rockwall`, `log`, `logpile`), ghost previews, right-click deletion, and `explodedGasoline` mesh swapping. |
+| [`sculpt.js`](file:///c:/Users/diego/Wildfire-sim.js/sculpt.js) | Real-time 3D Terrain Sculpting engine. Performs raycast linear-falloff vertex raising/lowering, normal/bounding-box/bounding-sphere updates, green grid-line synchronization across `6×6`–`32×32` meshes, live object terrain-hugging updates, and stroke-level `Float32Array` undo snapshots. |
+| [`ui.js`](file:///c:/Users/diego/Wildfire-sim.js/ui.js) | Collapsible right-hand sidebar drawer and horizontal **Build / Control** cylinder mode switcher. |
+| [`buildMode.js`](file:///c:/Users/diego/Wildfire-sim.js/buildMode.js) | 15-item 3-column Build Palette, mounts `sculptMode.js`, and provides the 2-click confirmation `🗑️ Clean Slate` button. |
+| [`sculptMode.js`](file:///c:/Users/diego/Wildfire-sim.js/sculptMode.js) | Sculpt UI controls: `+` (Raise) & `−` (Lower) buttons, Strength slider (`1%–100%`), and 5-step Radius slider (`1–5`). |
+| [`controlMode.js`](file:///c:/Users/diego/Wildfire-sim.js/controlMode.js) | Atmospheric Control UI: 360° draggable SVG wind compass, Imperial/Metric display unit converter (`setUnits`), bi-directional sliders/inputs, and preset environment snapshot/restore (`getEnvironmentSnapshot` / `applyEnvironmentSnapshot`). |
+| [`compassGizmo.js`](file:///c:/Users/diego/Wildfire-sim.js/compassGizmo.js) | Top-left Blender-style 3D viewport orientation compass & live 3D wind vector gizmo with drag-to-orbit and click-axis camera snapping. |
+| [`devTools.js`](file:///c:/Users/diego/Wildfire-sim.js/devTools.js) | Backtick (`` ` ``) Developer Tools overlay supporting `6×6`–`32×32` grids (`A1`–`AF32`), constant-screen-size 3D coordinate labels, live atmospheric & timer readout, scrollable per-cell object/fire/helicopter status list, and 3×3 wavy 3D wind stream arrows. |
+| [`simTimer.js`](file:///c:/Users/diego/Wildfire-sim.js/simTimer.js) | Tabular `MM:SS.ds` (`00:14.3s`) elapsed fire stopwatch with `PAUSED`, `WAITING`, `RUNNING`, and `BURNOUT` states. |
+| [`history.js`](file:///c:/Users/diego/Wildfire-sim.js/history.js) | 100-step `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) Undo/Redo manager for object placement, deletion, sculpt strokes, and Clean Slate wipes. |
+| [`audio.js`](file:///c:/Users/diego/Wildfire-sim.js/audio.js) | Dual-`AudioContext` Web Audio sound manager driving 4 ambient/state loops and 9 randomized/throttled one-shot `.wav` effects in `assets/sounds/`. |
+| [`ui.css`](file:///c:/Users/diego/Wildfire-sim.js/ui.css) | Core stylesheet for the right sidebar, Build/Sculpt/Control widgets, top playback HUD bar, 3D compass HUD, audio mute button, and DevTools panel. |
+| [`package.json`](file:///c:/Users/diego/Wildfire-sim.js/package.json) | Local dev scripts (`npm start` / `npm run dev` → `npx -y serve .`). |
+| [`.gitignore`](file:///c:/Users/diego/Wildfire-sim.js/.gitignore) | Excludes `node_modules/`, `.env*`, OS/IDE metadata, logs, and `*.blend1` backups. |
 
 ---
 
-## 3. Component Details & Features
+## 3. Main Menu & 360° Cloud Showcase System
 
-### 3.1. 3D WebGL Viewport (`main.js`)
-- **Grid Mesh**: Continuous 12×12 `PlaneGeometry` terrain mesh subdivided into 36×36 segments (1,369 vertices) with a clean 12×12 green wireframe line overlay (`#00ff00`).
-- **Orbit Controls**: Left-click orbit, scroll-wheel zoom, and right-click pan without drift. Automatically locked during active sculpting, object drag-stamping, and right-click drag deletion.
-- **Lighting**: Ambient light (`0.4`), directional sunlight (`0.8`), plus up to 4 dynamically clustered warm orange `PointLight` sources managed by `fireVFX.js`.
-- **Delta-Timed Loop**: Computes clamped frame `dt` (`0..0.1s`) each `requestAnimationFrame` to drive `fireSim.update(dt, frameNow)`, `compassGizmo.update(frameNow)`, and `devTools.update(frameNow)`.
+### 3.1. Open-Center Layout (`menu.js` & `menu.css`)
+- **Unobstructed 3D Center**: `.menu-shell` uses a full-viewport pointer-pass-through flex layout with **no** outer card background or default backdrop blur on `#main-menu-overlay` (only a subtle edge vignette + rising ember particle canvas), keeping the rotating 3D terrain showcase completely sharp in the middle of the screen.
+- **Top-Center Cluster (`.menu-top-cluster`)**: Displays the `🔥 Wildland Fire Physics Sandbox` eyebrow pill, `WILDFIRE SIM` gradient title, subtitle, wide `▶ Play (Sandbox)` button (`376px`), and `Active Sandbox Grid` status pill.
+- **Bottom 3-Button Arc (`.menu-bottom-arc`)**: Frames the lower viewport across a `760px` span with `📖 Instructions Guide` (bottom-left) and `⚙️ Settings` (bottom-right) elevated `20px` above `🗺️ Presets` (bottom-center).
+- **Smooth Modal Transitions**: Opening `Presets`, `Publish`, `Instructions Guide`, or `Settings` adds `.submodal-active` on `.menu-shell` and `.submodal-open` on `#main-menu-overlay`, smoothly sliding/fading the floating clusters out while fading in a `5px` glass blur behind the centered `.menu-modal`.
 
-### 3.2. Collapsible Side Panel (`ui.js`)
-- **Expand/Collapse Drawer**: Slides smoothly off-screen (`translateX(100%)`) via the floating blue toggle button (arrow points RIGHT when open, LEFT when collapsed).
-- **Cylinder Mode Switch**: Semi-transparent cyan pill switch toggling between **Build** and **Control** panels.
+### 3.2. 60-Second Active Project Idle Auto-Save & Recovery
+- **Active Project Retention**: When a player opens `☰ Menu` while working on a sandbox map (`hasActiveSandboxProject() === true`, i.e., `>= 1` placed object or sculpted terrain vertex), their live project continues orbiting 360° in the background while an idle timer (`IDLE_AUTOSAVE_SECONDS = 60.0`) counts up (resetting on menu clicks/keypresses).
+- **Automatic `localStorage` Draft Backup**: If the menu remains idle for `60s` without returning to the game, `saveSandboxDraftToLocal()` serializes `{ savedAt, gridSize, mapData }` into both `this.savedSandboxSnapshot` and `localStorage` (`wildfire_sim_autosave_draft_v1`), then smoothly crossfades the background into the 360° cloud preset showcase.
+- **Seamless Restoration**:
+  - Clicking **`▶ Play (Sandbox)`** runs `restoreUserSandboxFromShowcase()`, immediately restoring the player's exact grid size, sculpted hills, placed objects/rotations, and Control Mode weather settings (and clearing the temporary draft once live in the sandbox).
+  - If the browser tab was closed during showcase mode, `tryRecoverDraftOnStartup()` automatically restores the saved draft onto the grid on the next visit.
+  - Clicking **`+ Publish Current Map`** while showcase mode is active reads `captureUserSandboxMap()` from `savedSandboxSnapshot`, ensuring players always publish their own work rather than a showcased preset.
+  - Explicitly loading a preset (`handleLoadPreset`), switching Grid Size in Settings, or confirming **Clean Slate** clears `wildfire_sim_autosave_draft_v1`.
 
-### 3.3. Build Palette, Sculpting UI & Clean Slate (`buildMode.js` & `sculptMode.js`)
-- **15-Item Palette Grid**:
-  - **Vegetation**: Tree (`tree`), Brush (`brush`), Log (`log`), Wildflower (`wildflower`), Tall Grass (`tallgrass`), Slash Pile (`slashpile`), Log Pile (`logpile`).
-  - **Structures & Hazards**: House (`house`, 3 variants `house1–3.glb`), Fire Station (`firestation`), Propane Tank (`propane`), Campfire (`campfire`).
-  - **Firebreaks & Infrastructure**: Boulder (`boulder`), Rock Wall (`rockwall`), Road (`road`), Helipad (`helipad` composite `helipad.glb` + `helicopter.glb`).
-- **Integrated Sculpting Panel**: Green `+` (Raise) & Red `−` (Lower) circular buttons, Strength slider (`1%–100%`), and 5-step snapping Radius slider (`1–5`).
-- **Clean Slate Button**: Full-width red `🗑️ Clean Slate` button at the bottom of Build Mode using a **2-click confirmation** (`⚠️ Click again to confirm`, auto-disarming after `3.2s`) to wipe all placed objects, flatten all terrain sculpting to `Y = 0`, and reset fire VFX—while remaining fully undoable via `Ctrl+Z`.
+### 3.3. Continuous 360° Orbit & Non-Repeating Cloud Preset Queue
+- **360° Camera Orbit & Smooth Framing**: `MainMenu.update(dt)` advances `showcaseAnglePhase` continuously through $2\pi$ radians (`0.22 rad/s`) and exponentially interpolates camera radius and elevation whenever showcase presets change grid dimensions (`6×6`–`32×32`), without mutating the user's saved `settings.gridSize`.
+- **Strict Cloud-Only Pool (`getEligibleShowcaseCloudPresets()`)**: Pulls exclusively from `public.presets` rows (`is_official === true` and `is_official === false`). The 4 built-in blank starter grids (`plain_6`, `plain_12`, `plain_24`, `plain_32`) are **strictly excluded**.
+- **Fisher–Yates Shuffle with Zero Repeats (`refillShowcaseShuffleQueue()`)**:
+  - Shuffles all eligible cloud presets into `this.showcaseQueue` and pops one preset every `14.0s` (`SHOWCASE_PRESET_DURATION`).
+  - Never repeats a preset until every available cloud preset has been displayed once.
+  - Includes cycle-boundary de-duplication (if `shuffled.length > 1` and `shuffled[0].id === lastShowcasedPresetId`, swaps index `0` with a random index `1..N-1` so back-to-back repeats never occur between rounds).
+- **Scene Crossfade Veil (`#menu-showcase-veil`)**: Positioned at `z-index: 0` inside `#main-menu-overlay` (above the Three.js WebGL canvas, beneath `#menu-ember-canvas` and `.menu-shell`), fading `0 → 0.90 → 0` across swaps so menu buttons and rising embers stay crisp on top.
 
-### 3.4. 3D Real-Time Terrain Sculpting Engine (`sculpt.js`)
-- **Linear Falloff Deformation**: Applies $\text{falloff} = 1 - \frac{\text{distance}}{\text{radius}}$ within the active brush world radius, updating vertex normals, `boundingSphere`, and the 12×12 green grid lines in real time.
-- **Dynamic Terrain Hugging Trigger**: Calls `objectManager.updatePlacedObjectsPositionAndOrientation()` whenever vertices deform.
-- **Stroke-Level Snapshots**: Captures compact `Float32Array` vertex height snapshots (`captureHeights()` / `applyHeights()`) at the start and end of each continuous sculpt drag so `1` drag stroke = `1` `Ctrl+Z` step.
+---
 
-### 3.5. 3D Object Placement & Grid Manager (`objects.js`)
-- **12×12 Cell Registry**: Tracks `{ hasObject, mesh, type, houseVariantIndex, cellX, cellZ, worldX, worldZ, randomYRotation, randomYScale }`.
-- **Direct Left-Click Stamping & Right-Click Deletion**: Left-click places or drag-stamps objects onto empty cells (turning preview red on occupied cells to prevent stacking); right-click deletes occupied cells without losing active tool selection.
-- **Surface Alignment & Randomization**: Aligns non-tree items to local terrain surface normals while keeping trees vertical (`0.75x–1.35x` random Y scale on trees, `360°` random Y rotation on brush/log, `90°` `R`-key rotation on other items).
-- **Exact Spec Serialization**: Preserves exact `houseVariantIndex`, `randomYRotation`, and `randomYScale` across Undo/Redo and Clean Slate restoration.
+## 4. Supabase Cloud Backend, Auth & Super Admin Security
 
-### 3.6. Simulation Control Panel (`controlMode.js`)
-- **Interactive 360° SVG Wind Compass**: Draggable cyan rod (`90° N` default, `0° E`) with live degree + 8-point cardinal badge.
-- **Bi-Directional Sliders & Numeric Inputs**:
-  - **Temperature**: `750°F – 1472°F` (Default: `1111°F`)
-  - **Humidity**: `0% – 100%` (Default: `50%`)
-  - **Wind Speed**: `2 km/h – 50 km/h` (Default: `26 km/h`)
-  - **Fuel Moisture Content**: `2% – 35%` (Default: `18.5%`)
+### 4.1. Silent Anonymous Guest Identity (`supabaseClient.js`)
+- Connects to Supabase project `https://hinjgjljjxhcwzekhfal.supabase.co` via `@supabase/supabase-js` ESM CDN.
+- On app load, `initSupabaseAuth()` calls `supabase.auth.getSession()`. If no session exists, it silently calls `supabase.auth.signInAnonymously()` so every visitor immediately receives a persistent `auth.uid()` UUID in `localStorage` without any sign-up friction.
+- Role checks inside `onAuthStateChange` are deferred outside the synchronous GoTrue lock (`setTimeout(..., 0)`) to avoid session deadlocks.
 
-### 3.7. Top-Left 3D Viewport Compass & Wind Gizmo (`compassGizmo.js`)
-- **Blender-Style Camera Sync**: Rotates `N/E/S/W` cardinal orbs and horizon ring via inverse `camera.quaternion`, projects the live 3D wind vector arrow with speed-scaled pulse dots, and supports drag-orbiting and click-axis camera snapping.
+### 4.2. Database Tables & `map_data` Blueprint Schema
+1. **`public.presets`**:
+   - `id` (`uuid`, primary key, default `gen_random_uuid()`)
+   - `user_id` (`uuid`, references `auth.users(id)` — creator's anonymous or authenticated UUID)
+   - `title` (`text`, up to 80 chars)
+   - `description` (`text`, up to 280 chars)
+   - `author_name` (`text`, defaults to `'Anonymous Survivor'`)
+   - `grid_size` (`int4`: `6`, `12`, `24`, or `32`)
+   - `map_data` (`jsonb`):
+     ```json
+     {
+       "version": 1,
+       "gridSize": 24,
+       "heights": [0, 0.1425, ...],
+       "objects": [
+         {
+           "cellX": 10,
+           "cellZ": 12,
+           "type": "cabin",
+           "houseVariantIndex": null,
+           "randomYRotation": 1.5708,
+           "randomYScale": 1
+         }
+       ],
+       "environment": {
+         "windAngle": 90,
+         "temperature": 1111,
+         "humidity": 50,
+         "windSpeed": 26,
+         "fuelMoisture": 18.5
+       }
+     }
+     ```
+     *(Note: flat terrains omit vertex arrays with `heights: null` to keep payloads compact; scenarios always serialize as fresh unburned blueprints ready at `00:00.0s`.)*
+   - `is_official` (`boolean`, default `false`)
+   - `created_at` (`timestamptz`, default `now()`)
 
-### 3.8. Developer Tools Overlay (`devTools.js`)
-- **Toggle Keybind**: Backtick / Tilde (`` ` `` / `~`), ignored when typing inside `<input>` elements.
-- **Constant-Screen-Size Grid Coordinates**: Full-viewport 2D canvas projecting plain grey outer border headers (`A–L` West-to-East, `1–12` North-to-South) and all 144 inner square labels (`A1–L12`) onto sculpted 3D terrain elevations without perspective text shrinkage.
-- **Live Variables Readout**: Plain grey readout below the top-left compass displaying live Temperature, Humidity, Wind Direction, Wind Speed, Fuel Moisture, and `Elapsed Time` (`00:14.3s`).
-- **Scrollable 144-Square Object & Fire Detector**: Compact scrollable list (`A1..L12`, wheel/drag isolated from camera) reporting what object sits on every coordinate alongside live fire status and spread timestamps (`[UNBURNED]`, `[320/500°F]`, `[BURNING 18.2s @4.1s]`, `[BURNED @4.1s–39.1s]`, `[FIREBREAK]`, or `Empty`).
-- **3×3 Animated Wavy 3D Wind Arrows**: 9 depth-sorted floating 3D wind stream arrows hovering above local sculpted terrain, featuring animated sine-wave shafts and glowing pulse dots scaled by `windSpeed`, tapering smoothly into **stationary directional arrowheads** locked along `windAngle`.
+2. **`public.user_roles`**:
+   - `user_id` (`uuid`, references `auth.users(id)`)
+   - `role` (`text`, e.g., `'owner'`)
 
-### 3.9. Modular Wildfire Simulation Engine & Playback HUD (`fireSim.js`)
-- **Strict Placed-Object Scope**: Empty grid squares remain `null`—they receive zero stats, never accumulate heat, and never ignite or conduct fire.
-- **Base Object Stats** (calibrated to `1111°F`, `50%` Humidity, `18.5%` Fuel Moisture, `26 km/h`, `90° N`):
+### 4.3. Row Level Security (RLS) & Access Control
+- **`public.presets` Policies**:
+  - **`SELECT`**: Publicly readable (`true`) so all players can browse and showcase Official & Community scenarios.
+  - **`INSERT`**: Allowed for authenticated & anonymous sessions where `auth.uid() = user_id` (non-owners restricted to `is_official = false`; Owners may insert with `is_official = true`).
+  - **`UPDATE`**: Restricted exclusively to Super Admin accounts present in `public.user_roles` with `role = 'owner'` (powers live `☆ Make Official` / `★ Unmark Official` promotion/demotion).
+  - **`DELETE`**: Allowed when `auth.uid() = user_id` (players can delete their own published maps) **OR** when the caller has `role = 'owner'` in `public.user_roles` (Super Admin moderation across all presets).
+- **`public.user_roles` Policies**:
+  - Users can read their own role (`auth.uid() = user_id`); client-side mutations to `user_roles` are blocked.
+- **XSS Hardening**: All user-submitted preset fields (`title`, `author_name`, `description`) are rendered strictly via DOM `textContent`, never raw `innerHTML`.
 
-| Object ID | Ignition (`°F`) | Fuel (`s`) | Heat (`°F/s`) | Moisture Sens. | Firebreak | Flags |
+### 4.4. Super Admin (`isOwner`) Controls & Exclusive Golden Theme
+- **Owner Sign-In / Sign-Out**: Discrete collapsible **`🔐 Owner Access`** panel at the bottom of **Settings** authenticates via `supabase.auth.signInWithPassword({ email, password })`. Clicking **Sign Out to Guest** (`signOutToGuest()`) signs out of the Owner account and immediately establishes a fresh silent anonymous session.
+- **Owner Moderation Powers**:
+  - Displays **`👑 OWNER / SUPER ADMIN`** badges in the Main Menu, Presets header, and Settings.
+  - Unlocks the **`★ Official Showcase Map`** checkbox inside the Publish Preset modal.
+  - Unlocks **`☆ Make Official` / `★ Unmark Official`** and **`🗑️ Delete`** (with 2-click inline confirmation) on every cloud preset card.
+- **Exclusive Golden Owner Menu Theme (`body.owner-theme`)**:
+  - **Golden Subtitle Flex**: Dynamically replaces the standard subtitle under `WILDFIRE SIM` with **`👑 ⭐ Hello there, master ⭐ 👑`** in a metallic gold gradient (`#FFF2A6 → #FFD700 → #FDB931 → #D4AF37`) with warm golden drop-shadow glow.
+  - **All-Gold UI Override**: Overrides the title gradient, eyebrow badge, primary **Play (Sandbox)** button, secondary menu buttons, status pills, active filter tabs, and modal borders/glows with a royal gold palette while leaving regular users' red/orange/cyan theme 100% unchanged.
+  - **Shimmering Golden Sparks**: Switches `stepEmbers(dt)` on `#menu-ember-canvas` from red/orange fire embers to shimmering `#FFE87C / #FFD700 / #FFA500` golden sparks whenever `isOwner === true`.
+
+---
+
+## 5. Wildfire Physics, Placement & Firefighting Reference
+
+### 5.1. Base Object Stats (`fireSim.js`)
+Calibrated to Control Mode midpoints (`Temperature = 1111°F`, `Humidity = 50%`, `Fuel Moisture = 18.5%`, `Wind Speed = 26 km/h`, `Wind Direction = 90° N`):
+
+| Object ID | Ignition (`°F`) | Fuel (`s`) | Heat (`°F/s`) | Moisture Sens. | Firebreak | Special Mechanics |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| `tallgrass` | 400 | 5 | 90 | 1.5 | `false` | — |
-| `wildflower` | 420 | 4 | 75 | 1.5 | `false` | — |
-| `slashpile` | 480 | 14 | 180 | 1.0 | `false` | — |
-| `brush` | 500 | 12 | 130 | 1.1 | `false` | — |
-| `tree` | 580 | 35 | 170 | 0.7 | `false` | — |
-| `log` | 600 | 25 | 140 | 1.0 | `false` | — |
-| `logpile` | 620 | 45 | 210 | 1.0 | `false` | — |
-| `house` | 680 | 60 | 240 | 0.5 | `false` | — |
-| `firestation` | 780 | 75 | 200 | 0.3 | `false` | — |
-| `propane` | 450 | 2 | 550 | 0.0 | `false` | `explosive: true` |
-| `campfire` | 0 | 300 | 120 | 0.0 | `false` | `autoIgnite: true` |
-| `boulder`, `rockwall`, `road`, `helipad` | `Infinity` | 0 | 0 | 0.0 | `true` | — |
+| `tallgrass` | 400 | 5 | 90 | 1.50 | `false` | Fast surface flash fuel |
+| `wildflower` | 420 | 4 | 75 | 1.50 | `false` | Fast meadow fuel |
+| `propane` | 450 | 2 | 550 | 0.00 | `false` | `explosive: true` (2-cell `780°F` radial blast + swaps to `explodedGasoline` mesh) |
+| `slashpile` | 480 | 14 | 180 | 1.00 | `false` | Dry debris pile |
+| `brush` | 500 | 12 | 130 | 1.10 | `false` | Random 360° Y rotation |
+| `tree` | 580 | 35 | 170 | 0.70 | `false` | Random `0.75x–1.35x` Y height scale |
+| `cabin` | 580 | 55 | 165 | 0.85 | `false` | Exposed timber structure; Tier 1 helicopter triage; hillside foundation skirt |
+| `log` | 600 | 25 | 140 | 1.00 | `false` | Surface-hugging; random 360° Y rotation |
+| `logpile` | 620 | 45 | 210 | 1.00 | `false` | Heavy surface-hugging timber stack |
+| `house` | 680 | 60 | 240 | 0.50 | `false` | 3 `.glb` variants; Tier 1 helicopter triage; hillside foundation skirt |
+| `pond` | 900 | 20 | 0 | 1.20 | `false` | `isWaterBody: true`; `+25%` (`1.25x`) ignition aura on 8 neighbors; `4` helicopter dips (`25%` each); boils into white steam |
+| `campfire` | 0 | 300 | 120 | 0.00 | `false` | `autoIgnite: true`; surface-hugging stone ring; excluded from fire-front bridging/helicopter scramble when isolated |
+| `boulder`, `rockwall`, `helipad` | `Infinity` | 0 | 0 | 0.00 | `true` | Non-flammable firebreaks (`helipad` spawns & anchors 1 firefighting helicopter) |
 
-- **Live Environmental Modifier Formulas**:
-  - **Effective Ignition Threshold**: $\text{baseIgnition} \times \left(1 + \frac{\text{fuelMoisture} - 18.5}{35} \cdot \text{sensitivity}\right) \times \left(1 + \frac{\text{humidity} - 50}{200}\right)$
-  - **Effective Heat Output**: $\text{baseHeat} \times \frac{\text{temperature}}{1111} \times \left(1 - \frac{\text{humidity} - 50}{250}\right)$
-  - **Effective Fuel Load**: $\text{baseFuel} \times \left(1 + \frac{\text{fuelMoisture} - 18.5}{80}\right)$
-  - **Directional Wind, Diagonal & Slope Heat Transfer**: Converts `windAngle` (`90° = -Z`, `0° = +X`) to a 2D unit vector, dots with each of the 8 neighbor directions (`alignment`), multiplies by $\max\left(0.3,\ 1 + \text{alignment} \cdot \frac{\text{windSpeed}}{25}\right)$ (`3.0x` downwind at `50 km/h`, `0.3x` upwind), scales diagonals by $1/\sqrt{2}$, and applies a clamped sculpted terrain uphill/downhill slope factor.
-  - **Passive Cooling**: Unburned objects receiving zero neighbor heat cool at `22 °F/sec` back toward `0`.
-  - **Propane Detonation**: Igniting `propane` triggers an immediate 2-cell (`dist <= 2.5`) radial blast heat burst capable of igniting nearby fuels and chain-detonating adjacent propane tanks.
-- **Top-Center Playback & Timer HUD (`#sim-playback-hud`)**: Houses the status badge (`PAUSED` / `WAITING` / `RUNNING` / `BURNOUT`), live `MM:SS.ds` stopwatch readout, **▶ Play / ⏸ Pause**, and **↺ Reset** buttons. Campfires flicker idly while paused; **Reset** resets `elapsedTime` to `00:00.0s` and restores all placed objects to unburned/uncharred full-height state without deleting placements.
+### 5.2. Slope Placement & Coalescing VFX
+- **Upright Structures & Vegetation (`objects.js`)**: `house`, `cabin`, `helipad`, `boulder`, `propane`, `slashpile`, `tree`, `brush`, `tallgrass`, and `wildflower` remain strictly vertical (`up = (0, 1, 0)`), blending `0.35` (`maxSink = 0.14`) into hillsides with dynamic stone foundation plinths (`HouseFoundationSkirt`, `CabinFoundationSkirt`, `HelipadFoundationSkirt`).
+- **Surface-Hugging Items (`objects.js`)**: `rockwall`, `pond`, `log`, `logpile`, and `campfire` align flush to sculpted terrain surface normals (`sampleTerrainNormal`) with crest-gap seating.
+- **Coalescing Fire Fronts (`fireVFX.js`)**: Adjacent burning cells dynamically spawn connecting flame ribbons (`1.18` orthogonal / `0.88` diagonal span), surging crown-fire tongues, `+32%–34%` firestorm plume scaling, merged dark smoke columns, and hillside-aligned glowing ground ember carpets that fade smoothly over `2.5s` after burnout.
 
-### 3.10. 3D Fire, Smoke, Ember, Explosion & Charring VFX (`fireVFX.js`)
-- **Layered Additive Flame Plumes**: Per-burning-cell 3-sprite plumes (`#fff3a1` yellow-white core → `#ff6a00` orange body → `#cc1100` deep red tips) scaled by `effectiveHeatOutput` and leaning along `windDirection` × `windSpeed`.
-- **GPU-Batched Particle Pools**: Two single-draw-call `THREE.Points` `ShaderMaterial` pools (`900` additive particles for flame tongues, downwind embers, and blast sparks; `650` normal-blended particles for rising dark gray smoke and `3.6s` post-burn smolder wisps).
-- **Clustered Dynamic Firelight**: Merges nearby burning cells into up to `4` pooled warm orange `THREE.PointLight` sources paired with per-instance cloned material emissive glow.
-- **Explosive Flash & Charring**: Expanding fireball sphere + ground shockwave ring + 42 radial sparks on Propane Tank ignition; smooth material transition to `#1e1e1e` charcoal and gradual `Y`-scale height collapse on burned vegetation.
-
-### 3.11. Undo / Redo & Clean Slate History System (`history.js`)
-- **Keyboard Shortcuts**: `Ctrl+Z` / `Cmd+Z` to **Undo**, and `Ctrl+Y` or `Ctrl+Shift+Z` / `Cmd+Shift+Z` to **Redo** (automatically ignored inside focused `<input>` elements).
-- **Action Granularity**:
-  - `place_object` & `delete_object`: `1` individual object placed or right-click deleted per undo step.
-  - `sculpt`: `1` complete mouse-drag sculpt stroke per undo step.
-  - `clean_slate`: Resets the simulation timer to `00:00.0s` and wipes the map; pressing `Ctrl+Z` restores the entire sculpted terrain heightmap, every placed object across all 144 grid cells, and the pre-wipe elapsed timer value.
-
-### 3.12. Elapsed Simulation Timer & Smart Auto-Stop (`simTimer.js`)
-- **Tabular Stopwatch Formatting**: Formats active simulation time as `MM:SS.ds` (e.g., `00:14.3s`, `01:05.2s`) using integer-tenths math (avoiding `00:60.0s` rollover glitches) and monospace `font-variant-numeric: tabular-nums` styling so digits never jitter horizontally.
-- **Smart Auto-Stop & Wait-for-Fire**:
-  - **Hold Until Ignition (`WAITING`)**: Clicking **Play** before placing an ignition source holds the stopwatch at `00:00.0s` until a burning object (such as a Campfire) is placed, then automatically transitions to `RUNNING`.
-  - **Exact Burnout Freeze (`BURNOUT`)**: When the final burning object on the grid extinguishes (`0` cells `BURNING`), the simulation automatically pauses and clamps `elapsedTime` to the exact sub-frame interpolated burnout timestamp so total run duration can be recorded without manual reaction-time error.
-- **Per-Cell Spread Logging**: Records `ignitedAt` and sub-frame `burnedAt` timestamps on every ignited object, surfaced live in DevTools (`[BURNING 18.2s @4.1s]` → `[BURNED @4.1s–39.1s]`).
-
-### 3.13. Upgraded 3D Blender Assets & Exploded Propane Variant (`Models/*.glb`)
-- **Full Scene Mesh Upgrade**: Upgraded all 18 Blender scene assets in `Wild-fire_mesh.blend` while preserving original sizes, facing directions, color palettes, and origin-centered `.glb` exports (`doubleSided: true` materials):
-  - `slashpile.glb` (`DryPile`): Natural dry-debris mound with mulch core, ~195 curled dry leaves, 55 pine needle clusters, and forked branches/twigs.
-  - `pond.glb` (`Pond`): Glossy rippled blue water surface, 22 varied angular river stones, floating notched lily pads, and shore reeds/cattails.
-  - `house1–3.glb`, `cabin.glb`, `helipad.glb`: Foundations, clapboard siding / stacked notched log cabin walls, recessed doors & porch steps, multi-pane framed windows with shutters, shingled roofs, chimneys, and a fire-station helipad with ribbed roll-up bay door and yellow/white rooftop **`H`** landing pad.
-  - `tree.glb`, `tallgrass.glb`, `brush.glb`, `boulder.glb`, `rockwall.glb`, `wildflower.glb`, `campfire.glb`, `log.glb`, `logpile.glb`, `propane.glb`: Multi-tiered conifer, arching grass blades, faceted shrubs & stratified boulders, meadow wildflower patch, straight jagged-bark logs with concentric wood-ring ends, stone-ringed glowing-ember campfire, and detailed horizontal 500-gallon propane tank.
-- **Exploded Propane Variant (`Models/exploded gasoline.glb`)**: Separate duplicated `ExplodedGasoline` mesh featuring a ruptured center hull with curled jagged steel petals, crisp deep charcoal-to-soot gradient across the tank ends, buckled legs, cracked concrete pads, and scattered debris. On detonation (`fireSim.processExplosionQueue`), `objectManager.setCellMeshVariant()` swaps the intact propane mesh to `explodedGasoline`, and `reset()` cleanly restores `propane`.
-
-### 3.14. Animated Firefighting Helicopter System (`helicopterSystem.js`)
-- **Seamless Rotor Loop (`Models/helicopter.glb`)**: Split `FireHeli` into a stylized low-poly uniform-scale fuselage with child `FireHeli_MainRotor` (360° Z-spin) and `FireHeli_TailRotor` (720° Y-spin) objects, exported across a seamless 25-frame (`1.0s`, zero dead frames) loop with `CYCLES` modifiers.
-- **Lifecycle Animation Triggers**: `THREE.AnimationMixer` drives both rotor clips continuously whenever the helicopter is spooling up before takeoff (`SPIN_UP`), moving in any direction or hovering/dipping/dropping (`WAITING_FOR_WATER`, `FETCH_WATER`, `DIPPING`, `FLY_TO_TARGET`, `DROP_WATER`, `RTB`), and smoothly winding down on the helipad after landing (`SPIN_DOWN`).
-
-### 3.15. Modular Web Audio Soundscape (`audio.js` & `assets/sounds/`)
-- **13 Mixkit `.wav` Sound Effects**: Stored in `assets/sounds/` covering 4 dynamic loops (`fire_crackle`, `wind_ambience`, `helicopter_rotor`, `pond_boil`) and 9 contextual one-shots (`water_scoop`, `water_drop_hiss`, `propane_explosion`, `ignition_whoosh`, `structure_collapse`, `terrain_sculpt`, `build_place`, `build_delete`, `ui_click`) with pitch/volume jitter and cooldown throttling.
-- **Dual `AudioContext` Architecture & Volume Control**: Separates simulation audio (`simCtx`) from UI/build/sculpt clicks (`uiCtx`) so Pausing calls `simCtx.suspend()` for sample-accurate freeze/resume of all loops and mid-flight one-shots while keeping UI clicks responsive. Default master ceiling is set to `0.95` (-5%), with live Master, SFX, and Wind Ambience volume controls plus a floating bottom-left **Sound / Muted** HUD button.
-
-### 3.16. Playback Speed Controls, Freeze-Frame Pause & Cyber-Glass Main Menu (`menu.js`, `menu.css`, `presets.js`)
-- **Speed Controls (`1x / 1.5x / 2x`)**: Segmented speed buttons in `#sim-playback-hud` uniformly scale `dt` and monotonic `vfxClockMs` across fire spread, heat, fuel burnout, helicopter flight/rotors, VFX particles, and the elapsed timer.
-- **Complete Freeze-Frame on Pause**: Pausing freezes 100% of active flames, bridged fire fronts, smoke plumes, embers, explosions/shockwaves, water drops, pond steam, mesh emissive pulses (`lastClockMs`), helicopter motion/rotors, and all simulation audio until Play resumes.
-- **Cyber-Glass Main Menu Overlay**: Translucent neon/ember overlay with rising red ember canvas, 180° sinusoidal background camera orbit around the plain terrain grid, `☰ Menu` button in the top playback bar, **Presets** modal (`presets.js` Plain-Grid placeholders ready for Phase 2 online/official presets), scrollable **Instructions Guide**, and `localStorage`-persisted **Settings** (live `6×6 / 12×12 / 24×24 / 32×32` Grid Size rebuild, Master/SFX/Wind Volume sliders, `Low / Medium / High` VFX Quality, and `Imperial / Metric` display units).
+### 5.3. Multi-Helicopter Air-Traffic & Pond Triage (`helicopterSystem.js`)
+- **Exclusive Pond Lock**: Each undried `pond` holds `reservedByHelicopterId` across `FETCH_WATER` transit and the `2.0s` Bambi Bucket dip (`25%` pond water per dip).
+- **FIFO Holding Pattern**: Additional helicopters needing water enter `waterWaitQueue` (`WAITING_FOR_WATER`), hovering at collision-free angular standoff slots `~2.5` grid units away (`[HOLDING - POND BUSY]`) when unclaimed dips remain, and promoting in strict FIFO order the instant a lock releases.
+- **Water Drop Retardant**: Releases a sky-blue droplet cascade into the wind, extinguishing `BURNING → UNBURNED` while preserving remaining fuel and applying a `12s` retardant buff (`1.5x` target ignition threshold, `1.2x` mist cooling + `35%` heat knockdown on 8 neighbors).
 
 ---
 
-## 4. Local Development & Hosting
+## 6. Local Development & Production Deployment Workflow
 
-### Requirements
-- Node.js (v14+ recommended)
-- npm
-
-### Running the App Locally
+### 6.1. Running Locally
 ```bash
-# Start the local server
+# Start local static server (serves ES modules, .glb models, and .wav audio on localhost:3000)
 npm start
-
-# Or using python
-python -m http.server 8000
 ```
+*(Use `Ctrl+Shift+R` hard refresh in browser after editing static `.js` or `.glb` files so `serve` bypasses cached modules.)*
 
-Open `http://localhost:8000` in your browser.
-
----
-
-## 5. Work Completed in Current Session
-
-1. **Collapsible UI Panel, Cylinder Mode Switch & 15-Item Build Palette (`ui.js`, `buildMode.js`, `sculptMode.js`)**:
-   - Built the collapsible right-hand drawer, **Build / Control** cylinder toggle, 15-item `.glb` build palette (with multi-variant houses and composite helipad), and Sculpting UI (`+` / `−`, Strength, 5-step Radius).
-2. **Real-Time 3D Terrain Sculpting & Surface-Aligned Object Placement (`sculpt.js`, `objects.js`, `controlMode.js`)**:
-   - Fixed tool state coordination, raycast `boundingSphere` updates, and capture-phase pointer locking; removed Shift-key requirements; added the flexing 12×12 green grid overlay, surface-normal slope alignment, terrain hugging, right-click deletion, and 360° draggable Control compass.
-3. **Top-Left Blender-Style 3D Viewport Compass & Wind Gizmo (`compassGizmo.js`)**:
-   - Added a camera-synced 3D compass in the top-left corner with depth-sorted `N/E/S/W` orbs, drag-to-orbit, click-axis view snapping, and a pulsing 3D wind vector arrow + live wind badge.
-4. **Developer Tools Overlay (`devTools.js`)**:
-   - Added Backtick (`` ` ``) toggleable DevTools featuring constant-screen-size plain grey `A–L` / `1–12` / `A1–L12` coordinates, a left-side plain grey Simulation Variables readout below the compass, a compact scrollable 144-coordinate Object & Fire-State Detector list, and a 3×3 grid of animated wavy 3D floating wind arrows with stationary arrowheads.
-5. **Modular 3D Wildfire Simulation & GPU Fire/Smoke VFX (`fireSim.js`, `fireVFX.js`)**:
-   - Implemented the placed-object-only wildfire simulation with exact base stats for all 15 items, live Control Mode modifier formulas, wind/diagonal/slope directional heat transfer, passive cooling, Propane Tank 2-cell radial blast explosions, top-center **Play / Pause / Reset** HUD, layered `#fff3a1`→`#ff6a00`→`#cc1100` wind-leaning plumes, GPU smoke/ember pools, pooled warm firelights, and `#1e1e1e` charcoal charring + vegetation collapse.
-6. **Build Mode Clean Slate & `Ctrl+Z` / `Ctrl+Y` Undo-Redo System (`history.js`, `buildMode.js`, `sculpt.js`, `objects.js`)**:
-   - Added a 2-click confirmation **Clean Slate** button at the bottom of Build Mode and a full 100-step Undo/Redo history manager covering individual object placements, right-click deletions, continuous sculpt drag strokes, and full Clean Slate wipes.
-7. **Elapsed Simulation Timer, Smart Auto-Stop & DevTools Event Timestamps (`simTimer.js`, `fireSim.js`, `devTools.js`, `history.js`, `ui.css`)**:
-   - Added a modular `MM:SS.ds` (`00:14.3s`) tabular stopwatch integrated into the top-center Play / Pause / Reset HUD without modifying `main.js`.
-   - Implemented `WAITING` hold-at-zero behavior when Play is clicked before placing a fire, `BURNOUT` Smart Auto-Stop with sub-frame interpolated burnout clamping when the last flame extinguishes, `Elapsed Time` in the DevTools variables readout, and per-cell ignition/burnout timestamps (`@start` and `@start–end`) in the DevTools coordinate list.
-8. **Full Blender 3D Asset Upgrade, Pond Export & Exploded Propane Swap (`Models/*.glb`, `objects.js`, `fireSim.js`)**:
-   - Rebuilt `DryPile` (`slashpile.glb`) with leaves, pine needles, and branches; exported `Pond` (`pond.glb`); upgraded all 18 scene meshes (houses, log cabin, helipad, stylized fire helicopter, jagged-bark logs, conifer tree, tall grass, bush, stratified boulders, rock wall, wildflowers, campfire, and propane tank) while preserving sizes, directions, and color palettes.
-   - Created a charcoaled `ExplodedGasoline` mesh (`Models/exploded gasoline.glb`) and wired live detonation mesh swapping (`setCellMeshVariant`) with automatic intact restoration on Reset.
-9. **Seamless Helicopter Rotor Animation (`helicopter.glb`, `helicopterSystem.js`, `objects.js`)**:
-   - Split `FireHeli` into uniform-scale body + child main/tail rotors with seamless 25-frame (`1.0s`) `CYCLES` spin animations exported to `helicopter.glb`, wired via `THREE.AnimationMixer` across `SPIN_UP`, full-flight movement/hover/dip/drop/RTB, and `SPIN_DOWN`.
-10. **Comprehensive Modular Web Audio System (`audio.js`, `assets/sounds/*.wav`, `ui.css`)**:
-    - Downloaded 13 free Mixkit `.wav` sound effects into `assets/sounds/` and built a dual-`AudioContext` Web Audio manager with dynamic fire/wind/helicopter/pond-boil loops, 9 contextual one-shots, autoplay unlock, sample-accurate Pause suspend/resume, `-5%` default master volume (`0.95`), Master/SFX/Wind sliders, and a floating HUD mute toggle.
-11. **1x/1.5x/2x Speed Controls, Full Pause Freeze-Frame & Cyber-Glass Main Menu (`menu.js`, `menu.css`, `presets.js`, `fireSim.js`, `fireVFX.js`, `sculpt.js`, `controlMode.js`)**:
-    - Added `1x / 1.5x / 2x` speed controls and `☰ Menu` button to `#sim-playback-hud`, implemented 100% visual & audio freeze-frame on Pause, and built the translucent cyber-glass Main Menu with rising ember canvas, 180° grid showcase orbit, Presets modal, scrollable Instructions Guide, and `localStorage`-persisted Settings (dynamic `6×6`–`32×32` grid resize, audio volumes, `Low/Medium/High` VFX quality, and Imperial/Metric unit conversion).
-12. **Phase 1 Git Initialization & `.gitignore`**:
-    - Added `.gitignore`, initialized the Git repository on `main`, committed Phase 1 (`e2a69ed`), and connected remote `https://github.com/redeyesgoldendragon8-rgb/wildfire-sim-3d.git`.
+### 6.2. GitHub & Vercel Production Pipeline
+- **Git Repository**: [`https://github.com/redeyesgoldendragon8-rgb/wildfire-sim-3d.git`](https://github.com/redeyesgoldendragon8-rgb/wildfire-sim-3d.git) (`main` branch).
+- **Vercel Production Deployment**: Connected directly to `origin/main` at **`https://wildfire-sim-3d.vercel.app`**.
+- **Zero-Build Static Architecture**: Because all Three.js and Supabase dependencies load cleanly via native ES module CDN URLs (`jsdelivr`), pushing commits to `origin/main` triggers instant static deployment on Vercel with no bundler step required:
+  ```bash
+  git add .
+  git commit -m "Wildfire Sim 3D v1.0"
+  git push origin main
+  ```
